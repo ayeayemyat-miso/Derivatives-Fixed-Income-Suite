@@ -130,6 +130,8 @@ def test_parse_treasury_csv_rejects_empty_file():
 
 
 # ---------- Employee stock options (Hull-White 2004) ----------
+# Expected values come from the VBA code published by Byrne, Shang and Zhang (2018),
+# https://ssrn.com/abstract=3098879
 
 ESO = dict(S=100, K=100, T=10, r=0.06, sigma=0.2, q=0, vesting=2, exit_rate=0.04, multiple=2)
 

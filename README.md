@@ -39,3 +39,11 @@ pip install -r requirements.txt
 
 # Run app
 streamlit run app.py
+```
+
+## 📚 Credits
+
+The ESO tool uses the Hull and White (2004) model. Its results were checked against VBA code published by
+Byrne, B., Shang, Q. and Zhang, Y. (2018), "Accounting for Employee Stock Options: Accelerating Convergence",
+[SSRN 3098879](https://ssrn.com/abstract=3098879)
+([code page](https://sites.google.com/view/brian-byrne-data-analytics/employee-stock-options)).

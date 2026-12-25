@@ -171,6 +171,9 @@ with st.expander("📚 How the Model Works", expanded=False):
     - Hull, J. and White, A. (2004), "How to Value Employee Stock Options", *Financial Analysts Journal*
     - Boyle, P. and Lau, S. H. (1994), "Bumping Up Against the Barrier with the Binomial Method",
       *Journal of Derivatives*
+    - Byrne, B., Shang, Q. and Zhang, Y. (2018), "Accounting for Employee Stock Options: Accelerating
+      Convergence", [SSRN 3098879](https://ssrn.com/abstract=3098879). Results were checked against the
+      authors' [published VBA code](https://sites.google.com/view/brian-byrne-data-analytics/employee-stock-options).
     """)
 
 st.markdown("---")
