@@ -10,7 +10,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from utils import risk
 from utils.black_model import black_1976_call, black_1976_put
 from utils.bond import duration_macaulay, price_bond, ytm_bisection
-from utils.mortgage import monthly_payment
+from utils.eso_model import black_scholes, hull_white_eso
+from utils.mortgage import amortization_schedule, monthly_payment, refinancing_rate, strip_values
 from utils.term_structure import bootstrap_yield_curve, forward_rates, parse_treasury_csv
 
 
@@ -126,3 +127,49 @@ def test_parse_treasury_csv_uses_latest_day_and_skips_blanks():
 def test_parse_treasury_csv_rejects_empty_file():
     with pytest.raises(ValueError):
         parse_treasury_csv('Date,"3 Mo"\n')
+
+
+# ---------- Employee stock options (Hull-White 2004) ----------
+
+ESO = dict(S=100, K=100, T=10, r=0.06, sigma=0.2, q=0, vesting=2, exit_rate=0.04, multiple=2)
+
+
+@pytest.mark.parametrize("change, excel", [
+    ({}, 34.96051946704915),
+    ({"S": 40}, 3.995451721697814),
+    ({"S": 90}, 28.871208827729344),
+    ({"S": 140}, 61.11839346837023),
+    ({"sigma": 0.5}, 45.881096901664144),
+    ({"multiple": 1.2}, 21.046903337324608),
+    ({"r": 0.03}, 28.54042685572318),
+    ({"vesting": 5}, 34.34866941007184),
+    ({"exit_rate": 0.15}, 23.78354669025663),
+])
+def test_eso_matches_excel(change, excel):
+    assert hull_white_eso(**{**ESO, **change}, min_steps=50) == pytest.approx(excel, abs=1e-6)
+
+
+def test_eso_without_employee_features_is_black_scholes():
+    value = hull_white_eso(100, 100, 5, 0.04, 0.35, 0.02, 0, 0, 1000, min_steps=1000)
+    assert value == pytest.approx(black_scholes(100, 100, 5, 0.04, 0.35, 0.02), abs=0.02)
+
+
+# ---------- IO/PO strips ----------
+
+def test_strips_at_the_loan_rate_add_up_to_the_loan():
+    loan = amortization_schedule(300000, 0.05, 30)
+    io, po = strip_values(loan, 0.05, 12)
+    assert (io, po) == pytest.approx((170771.10, 129228.90), abs=0.01)
+    # At the loan rate, early repayment moves value between strips but not the total
+    fast_io, fast_po = strip_values(loan, 0.05, 12, 0.2)
+    assert fast_io + fast_po == pytest.approx(300000)
+    assert fast_io < io
+
+
+def test_strips_react_to_market_rates():
+    loan = amortization_schedule(300000, 0.05, 30)
+    low, high = strip_values(loan, 0.04, 12), strip_values(loan, 0.06, 12)
+    assert low[0] > high[0] and low[1] > high[1]  # discounting only
+    low = strip_values(loan, 0.04, 12, refinancing_rate(0.05, 0.04))
+    high = strip_values(loan, 0.06, 12, refinancing_rate(0.05, 0.06))
+    assert low[0] < high[0] and low[1] > high[1]  # refinancing hurts IO, helps PO

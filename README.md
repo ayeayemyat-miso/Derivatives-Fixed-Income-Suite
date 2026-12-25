@@ -16,7 +16,7 @@ Interactive web application for bond pricing, ESO valuation, risk management, an
 | **Fixed Income** | Bond Pricing, Duration, YTM, Term Structure |
 | **Mortgage** | Amortization, IO/PO Strips |
 | **Risk** | VaR, CVaR, Portfolio Optimization |
-| **Equity** | ESO Valuation with vesting/forfeiture |
+| **Equity** | ESO Valuation (Hull-White tree: vesting, early exercise, exits) |
 | **Derivatives** | Black (1976) Model |
 | **Macro** | Taylor Rule Analysis |
 

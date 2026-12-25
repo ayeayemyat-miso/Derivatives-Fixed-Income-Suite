@@ -101,7 +101,7 @@ def amortization_schedule(principal, annual_rate, years, freq_per_year, extra_pa
             'Payment #': payment_num,
             'Year': year,
             'Period': period_in_year,
-            'Payment': total_payment,
+            'Payment': interest + principal_paid,
             'Interest': interest,
             'Principal': principal_paid,
             'Balance': max(0, balance),
@@ -149,7 +149,7 @@ with col_s1:
     st.caption(f"({frequency_option})")
 
 with col_s2:
-    total_payments = total_payment * len(schedule)
+    total_payments = schedule['Payment'].sum()
     st.metric("Total Payments", f"${total_payments:,.2f}")
 
 with col_s3:
@@ -236,29 +236,8 @@ with col_io2:
     st.metric("Principal-Only (PO) Strip Value", f"${po_value:,.2f}")
     st.caption("Present value of all future principal payments")
 
-# IO/PO sensitivity
-st.subheader("📈 IO/PO Interest Rate Sensitivity")
-
-# Show how IO/PO values change with interest rates
-rate_range = np.linspace(annual_rate * 0.5, annual_rate * 1.5, 30)
-io_values = []
-po_values = []
-
-for r in rate_range:
-    temp_schedule, _, _, _, _ = amortization_schedule(principal, r, years, freq_per_year, extra_payment)
-    temp_io, temp_po = calculate_io_po_strips(temp_schedule, r, freq_per_year)
-    io_values.append(temp_io)
-    po_values.append(temp_po)
-
-fig3 = go.Figure()
-fig3.add_trace(go.Scatter(x=rate_range*100, y=io_values, name='IO Strip', mode='lines', line=dict(color='orange')))
-fig3.add_trace(go.Scatter(x=rate_range*100, y=po_values, name='PO Strip', mode='lines', line=dict(color='green')))
-fig3.add_vline(x=annual_rate*100, line_dash="dash", line_color="gray", 
-               annotation_text="Current Rate")
-fig3.update_layout(title='IO/PO Strip Values vs Interest Rate',
-                   xaxis_title='Interest Rate (%)',
-                   yaxis_title='Strip Value ($)')
-st.plotly_chart(fig3, use_container_width=True)
+st.caption("Valued at the loan rate with no early repayment. The IO PO Strips page shows how "
+           "market rates and refinancing change these values.")
 
 # Comparison: Different payment frequencies
 if st.checkbox("Compare different payment frequencies"):
@@ -281,9 +260,10 @@ if st.checkbox("Compare different payment frequencies"):
     st.dataframe(pd.DataFrame(freq_comparison), use_container_width=True)
     
     st.info("""
-    **Key Insight:** More frequent payments (weekly/bi-weekly) reduce total interest paid because:
-    - Interest accrues on a smaller balance more frequently
-    - You make more payments per year, reducing principal faster
+    **Key Insight:** At the same yearly rate, paying more often lowers total interest a little, because
+    principal is repaid sooner. Each payment here is sized to clear the loan over the full term. Some lenders
+    offer a different "bi-weekly" plan: half the monthly payment every two weeks. That adds up to 13 monthly
+    payments a year and repays the loan faster.
     """)
 
 # Educational content
@@ -310,9 +290,7 @@ with st.expander("📚 Understanding Mortgage Amortization"):
     - **IO Strip (Interest Only):** Value of all future interest payments = ${io_value:,.2f}
     - **PO Strip (Principal Only):** Value of all future principal payments = ${po_value:,.2f}
     
-    **Trading Strategy:**
-    - Buy IO when expecting **stable/rising rates** (prepayments slow)
-    - Buy PO when expecting **falling rates** (prepayments accelerate)
+    These values assume no early repayment. See the IO PO Strips page for prepayment risk.
     """)
 
 # Download option

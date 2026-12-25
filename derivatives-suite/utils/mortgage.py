@@ -39,22 +39,30 @@ def amortization_schedule(principal, annual_rate, years):
     
     return pd.DataFrame(schedule)
 
-def io_po_strips(principal, annual_rate, years):
-    """Calculate Interest Only (IO) and Principal Only (PO) strip values"""
-    schedule = amortization_schedule(principal, annual_rate, years)
-    
-    total_interest = schedule['Interest'].sum()
-    total_principal = schedule['Principal'].sum()
-    
-    # Present value of strips (using risk-free rate approximation)
-    discount_rate = annual_rate
-    io_value = sum(schedule['Interest'] / (1 + discount_rate/12) ** schedule['Month'])
-    po_value = sum(schedule['Principal'] / (1 + discount_rate/12) ** schedule['Month'])
-    
-    return {
-        'io_value': io_value,
-        'po_value': po_value,
-        'total_interest': total_interest,
-        'total_principal': total_principal,
-        'schedule': schedule
-    }
+def strip_values(schedule, market_rate, periods_per_year, annual_prepayment=0.0):
+    """
+    Value today of the interest (IO) and principal (PO) from a pool of loans.
+
+    schedule: one loan's Interest, Principal and Balance for each period.
+    market_rate: yearly rate used to discount. The loan's own rate stays fixed.
+    annual_prepayment: share of the loans repaid early each year (CPR).
+    """
+    period = np.arange(1, len(schedule) + 1)
+    early = 1 - (1 - annual_prepayment) ** (1 / periods_per_year)
+    remaining = (1 - early) ** (period - 1)
+    discount = (1 + market_rate / periods_per_year) ** -period
+
+    interest = remaining * schedule['Interest'].to_numpy()
+    principal = remaining * (schedule['Principal'].to_numpy()
+                             + early * schedule['Balance'].to_numpy())
+    return float((interest * discount).sum()), float((principal * discount).sum())
+
+
+def refinancing_rate(loan_rate, market_rate, base=0.06, peak=0.40):
+    """
+    Illustrative yearly prepayment rate, not fitted to real loans. It rises
+    from base towards peak as the market rate falls below the loan rate, and
+    is halfway when borrowers can save one percentage point.
+    """
+    saving = loan_rate - market_rate
+    return base + (peak - base) / (1 + np.exp(-300 * (saving - 0.01)))

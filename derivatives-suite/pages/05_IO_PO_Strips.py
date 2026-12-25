@@ -8,6 +8,8 @@ from plotly.subplots import make_subplots
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from utils.mortgage import refinancing_rate, strip_values
+
 st.set_page_config(page_title="IO/PO Strips Analysis", layout="wide")
 
 st.title("📊 IO/PO Strips Analysis")
@@ -98,7 +100,7 @@ def amortization_schedule(principal, annual_rate, years, freq_per_year, extra_pa
             'Payment #': payment_num,
             'Year': year,
             'Period': period_in_year,
-            'Payment': total_payment,
+            'Payment': interest + principal_paid,
             'Interest': interest,
             'Principal': principal_paid,
             'Balance': max(0, balance),
@@ -115,25 +117,10 @@ def amortization_schedule(principal, annual_rate, years, freq_per_year, extra_pa
     
     return pd.DataFrame(schedule), base_payment, total_payment, total_interest_paid, total_principal_paid
 
-def calculate_io_po_strips(schedule, annual_rate, freq_per_year):
-    """Calculate present value of IO and PO strips"""
-    periodic_rate = annual_rate / freq_per_year
-    io_value = 0
-    po_value = 0
-    
-    for _, row in schedule.iterrows():
-        discount_factor = 1 / (1 + periodic_rate) ** row['Payment #']
-        io_value += row['Interest'] * discount_factor
-        po_value += row['Principal'] * discount_factor
-    
-    return io_value, po_value
-
 # Calculate
 schedule, base_payment, total_payment, total_interest, total_principal = amortization_schedule(
     principal, annual_rate, years, freq_per_year, extra_payment
 )
-
-io_value, po_value = calculate_io_po_strips(schedule, annual_rate, freq_per_year)
 
 # Display summary
 st.subheader("📊 Loan Summary")
@@ -145,7 +132,7 @@ with col_s1:
     st.caption(f"({frequency_option})")
 
 with col_s2:
-    total_payments = total_payment * len(schedule)
+    total_payments = schedule['Payment'].sum()
     st.metric("Total Payments", f"${total_payments:,.2f}")
 
 with col_s3:
@@ -215,185 +202,85 @@ if len(schedule) > 12:
 
 # IO/PO Strips Analysis
 st.subheader("📊 IO/PO Strip Analysis")
+st.markdown("The loan rate stays fixed at the rate above. Change the market rate and the "
+            "refinancing assumptions to see how each strip reacts.")
 
-col_io1, col_io2 = st.columns(2)
+col_m1, col_m2, col_m3 = st.columns(3)
+with col_m1:
+    market_rate = st.number_input("Market Mortgage Rate (%)", 0.5, 18.0, annual_rate * 100, 0.125,
+                                  format="%.3f") / 100
+with col_m2:
+    base_cpr = st.slider("Normal prepayment (% of loans a year)", 0, 20, 6) / 100
+with col_m3:
+    peak_cpr = st.slider("Peak prepayment when rates fall (%)", 20, 70, 40) / 100
+
+current_cpr = refinancing_rate(annual_rate, market_rate, base_cpr, peak_cpr)
+io_value, po_value = strip_values(schedule, market_rate, freq_per_year, current_cpr)
+io_plain, po_plain = strip_values(schedule, market_rate, freq_per_year)
+
+col_io1, col_io2, col_io3 = st.columns(3)
 
 with col_io1:
-    st.metric("Interest-Only (IO) Strip Value", f"${io_value:,.2f}")
-    st.caption("Present value of all future interest payments")
+    st.metric("Interest-Only (IO) Strip Value", f"${io_value:,.0f}")
+    st.caption(f"With no prepayment: ${io_plain:,.0f}")
 
 with col_io2:
-    st.metric("Principal-Only (PO) Strip Value", f"${po_value:,.2f}")
-    st.caption("Present value of all future principal payments")
+    st.metric("Principal-Only (PO) Strip Value", f"${po_value:,.0f}")
+    st.caption(f"With no prepayment: ${po_plain:,.0f}")
+
+with col_io3:
+    st.metric("Prepayment Rate Used", f"{current_cpr:.1%} a year")
+    st.caption("Share of loans repaid early each year (CPR)")
 
 # IO/PO sensitivity
 st.subheader("📈 IO/PO Interest Rate Sensitivity")
 
-rate_range = np.linspace(annual_rate * 0.5, annual_rate * 1.5, 30)
-io_values = []
-po_values = []
-
-for r in rate_range:
-    temp_schedule, _, _, _, _ = amortization_schedule(principal, r, years, freq_per_year, extra_payment)
-    temp_io, temp_po = calculate_io_po_strips(temp_schedule, r, freq_per_year)
-    io_values.append(temp_io)
-    po_values.append(temp_po)
+rate_range = np.linspace(max(0.005, annual_rate - 0.03), annual_rate + 0.03, 49)
+with_refinancing = [strip_values(schedule, r, freq_per_year,
+                                 refinancing_rate(annual_rate, r, base_cpr, peak_cpr))
+                    for r in rate_range]
+no_prepayment = [strip_values(schedule, r, freq_per_year) for r in rate_range]
 
 fig3 = go.Figure()
-fig3.add_trace(go.Scatter(x=rate_range*100, y=io_values, name='IO Strip', mode='lines', line=dict(color='orange', width=2)))
-fig3.add_trace(go.Scatter(x=rate_range*100, y=po_values, name='PO Strip', mode='lines', line=dict(color='green', width=2)))
-fig3.add_vline(x=annual_rate*100, line_dash="dash", line_color="gray", 
-               annotation_text="Current Rate")
-fig3.update_layout(title='IO/PO Strip Values vs Interest Rate',
-                   xaxis_title='Interest Rate (%)',
+for index, (name, color) in enumerate([("IO", "orange"), ("PO", "green")]):
+    fig3.add_trace(go.Scatter(x=rate_range*100, y=[v[index] for v in with_refinancing],
+                              name=f"{name} with refinancing", mode='lines',
+                              line=dict(color=color, width=3)))
+    fig3.add_trace(go.Scatter(x=rate_range*100, y=[v[index] for v in no_prepayment],
+                              name=f"{name} with no prepayment", mode='lines',
+                              line=dict(color=color, width=1.5, dash='dash')))
+fig3.add_vline(x=annual_rate*100, line_dash="dot", line_color="gray",
+               annotation_text="Loan Rate")
+fig3.update_layout(title=f'Strip Values for a {annual_rate*100:.3g}% Loan as Market Rates Change',
+                   xaxis_title='Market Mortgage Rate (%)',
                    yaxis_title='Strip Value ($)')
 st.plotly_chart(fig3, use_container_width=True)
+st.caption("The refinancing curve is an illustrative assumption, not fitted to real loan data.")
 
-# ========== COMPREHENSIVE INTERPRETATION SECTION ==========
 st.subheader("📖 How to Interpret This Graph")
 
 with st.expander("🎓 Click to understand what IO/PO strips mean (Finance explanation)", expanded=False):
-    
     st.markdown("""
-    ### 🔷 What are IO and PO Strips?
-    
-    When you split a mortgage into two separate securities:
-    
-    - **🟠 IO Strip (Interest-Only):** Represents ONLY the interest payments
-    - **🟢 PO Strip (Principal-Only):** Represents ONLY the principal repayments
-    
-    ---
-    
-    ### 📈 What the Graph Shows
-    
-    The graph above shows how the **value of IO and PO strips changes** when interest rates change.
-    
-    ---
-    
-    ### 🟠 IO Strip Behavior (Orange Line)
-    
-    **IO value INCREASES when interest rates RISE**
-    **IO value DECREASES when interest rates FALL**
-    
-    **Why?**
-    - When rates rise → borrowers are less likely to refinance
-    - The loan lasts longer → you collect interest payments for longer
-    - Therefore IO becomes MORE valuable
-    
-    ✅ **IO = Positively related to interest rates**
-    
-    ---
-    
-    ### 🟢 PO Strip Behavior (Green Line)
-    
-    **PO value DECREASES when interest rates RISE**
-    **PO value INCREASES when interest rates FALL**
-    
-    **Why?**
-    - When rates fall → borrowers refinance early
-    - You get your principal back FASTER
-    - Therefore PO becomes MORE valuable when rates drop
-    
-    ✅ **PO = Negatively related to interest rates**
-    
-    ---
-    
-    ### 🔄 They Behave Like Opposites
-    
-    | Interest Rates | IO Value | PO Value |
-    |---------------|----------|----------|
-    | Go Up ⬆ | Goes Up ⬆ | Goes Down ⬇ |
-    | Go Down ⬇ | Goes Down ⬇ | Goes Up ⬆ |
-    
-    ---
-    
-    ### 💡 Why This Matters for Investors
-    
-    - **Buy IO strips** when you expect interest rates to **rise or stay stable**
-    - **Buy PO strips** when you expect interest rates to **fall**
-    - **Hedge:** Combine both to create duration-neutral positions
-    
-    ---
-    
-    ### 📚 Key Financial Concept: Prepayment Risk
-    
-    This graph illustrates **prepayment risk**:
-    - Homeowners refinance when rates drop
-    - This hurts IO investors (interest stops early)
-    - This helps PO investors (get money back faster)
-    
-    **IO investors want rates to stay high or rise**
-    **PO investors want rates to drop**
-    """)
+    A mortgage pool can be split into two securities:
 
-with st.expander("🏛️ Relevance to Financial Regulation", expanded=False):
-    st.markdown("""
-    ### Why Regulators Care About IO/PO Strips
-    
-    **1. Prepayment Modeling Risk**
-    - Banks must model prepayment behavior for capital requirements
-    - Incorrect prepayment assumptions → undercapitalization
-    - Regulators require **PSA (Public Securities Association)** prepayment models
-    
-    **2. Interest Rate Risk**
-    - IO strips have **negative convexity** (price drops more than it rises)
-    - Traditional duration models FAIL for IO strips
-    - Regulators require specialized risk models for MBS
-    
-    **3. 2008 Financial Crisis Lesson**
-    - Complex MBS with IO/PO tranches hid true risk
-    - Investors didn't understand prepayment sensitivity
-    - Led to massive unexpected losses during the crisis
-    
-    **4. Basel III Requirements**
-    - Banks must hold additional capital for negative convexity instruments
-    - Stress testing must include prepayment scenarios
-    - Liquidity coverage ratios (LCR) account for MBS behavior
-    
-    **5. Regulatory Arbitrage Warning**
-    - Banks used IO/PO strips to reduce regulatory capital
-    - Hidden risk led to stricter rules post-2008
-    - Now: Full risk disclosure required
-    
-    **Source:** Coval, Jurek & Stafford (2009) - "The Economics of Structured Finance"
-    """)
+    - **🟠 IO strip:** receives only the interest payments
+    - **🟢 PO strip:** receives only the principal payments
 
-with st.expander("📊 Trading Strategies & Real-World Application", expanded=False):
-    st.markdown("""
-    ### How Professional Investors Trade IO/PO Strips
-    
-    **🟠 IO Strip Trading Strategy:**
-    - **Buy IO when:** Expecting rising rates or stable prepayments
-    - **Sell IO when:** Expecting falling rates or refinancing wave
-    - **Typical buyers:** Insurance companies, pension funds (liability matching)
-    - **Risk:** IO can lose 50%+ value in falling rate environments
-    
-    **🟢 PO Strip Trading Strategy:**
-    - **Buy PO when:** Expecting falling rates (refinancing play)
-    - **Sell PO when:** Expecting rising rates
-    - **Typical buyers:** Hedge funds, opportunistic investors
-    - **Risk:** PO underperforms when rates rise or prepayments slow
-    
-    **🏦 Hedging Application:**
-    
-    | Risk Exposure | Hedge Strategy |
-    |---------------|----------------|
-    | Bank holds mortgages | Buy PO strips (gains when rates fall) |
-    | Servicer wants stable income | Buy IO strips (steady interest income) |
-    | Falling rate expectation | Long PO / Short IO |
-    | Rising rate expectation | Long IO / Short PO |
-    
-    **📈 Historical Example (2008-2012):**
-    - Fed cut rates from 5% to 0%
-    - IO strips crashed (lost 60-80% value)
-    - PO strips soared (refinancing boom)
-    - Hedge funds that bought PO made billions
-    
-    **⚠️ Key Risk Warning:**
-    - IO strips can lose value rapidly in falling rate environments
-    - PO strips require accurate prepayment modeling
-    - Both require sophisticated risk management
-    - NOT suitable for retail investors
+    A change in market rates has **two effects**:
+
+    | Effect | When rates fall | IO | PO |
+    |---|---|---|---|
+    | **Discounting** (dashed lines) | Future cash is worth more today | Up | Up |
+    | **Prepayment** (added in the solid lines) | Borrowers refinance and repay early | Down, because interest stops | Up, because principal comes back sooner |
+
+    - **PO:** both effects work in the same direction, so it gains when rates fall.
+    - **IO:** the effects work against each other. When refinancing is strong, IO loses value as rates fall.
+    - Once rates are well above the loan rate, few borrowers refinance. Prepayment then hardly changes,
+      so discounting takes over and IO can start to fall as rates rise further.
+
+    **Hedging:** a mortgage loses value when rates rise. An IO strip can gain in that case, so it can offset
+    part of the loss. Mortgage servicing income behaves like an IO strip, so a PO strip can offset its loss
+    when rates fall.
     """)
 
 # Comparison: Different payment frequencies
@@ -417,10 +304,10 @@ if st.checkbox("Compare different payment frequencies"):
     st.dataframe(pd.DataFrame(freq_comparison), use_container_width=True)
     
     st.info("""
-    **Key Insight:** More frequent payments (weekly/bi-weekly) reduce total interest paid because:
-    - Interest accrues on a smaller balance more frequently
-    - You make more payments per year, reducing principal faster
-    - Bi-weekly = 26 half-payments = 13 full payments per year (1 extra payment annually)
+    **Key Insight:** At the same yearly rate, paying more often lowers total interest a little, because
+    principal is repaid sooner. Each payment here is sized to clear the loan over the full term. Some lenders
+    offer a different "bi-weekly" plan: half the monthly payment every two weeks. That adds up to 13 monthly
+    payments a year and repays the loan faster.
     """)
 
 # Educational content
@@ -445,19 +332,17 @@ with st.expander("📚 Understanding Mortgage Amortization (Technical)", expande
     
     ### IO/PO Strips Mathematical Formula:
     
-    ### IO/PO Strips Mathematical Formula:
-    
     **IO Strip Value:** $$IO = \\sum_{{t=1}}^{{n}} \\frac{{I_t}}{{(1+r)^t}}$$
 
     **PO Strip Value:** $$PO = \\sum_{{t=1}}^{{n}} \\frac{{P_t}}{{(1+r)^t}}$$
     
     Where:
-    - I_t = Interest payment at time t
-    - P_t = Principal payment at time t
-    - r = Discount rate
+    - I_t = Interest from the loans still outstanding at time t
+    - P_t = Scheduled principal plus early repayments at time t
+    - r = Market rate per period
     - n = Total number of payments
     
-    **Note:** IO Value + PO Value = Present Value of all mortgage payments
+    **Note:** IO Value + PO Value = Present Value of all payments from the pool
     """)
 
 # Download option
@@ -472,4 +357,4 @@ if st.button("Generate Full Amortization Schedule (CSV)"):
         mime="text/csv"
     )
 
-st.caption(f"📊 {len(schedule)} total payments | {frequency_option} | {'With' if extra_payment > 0 else 'Without'} extra payments | IO/PO strips show prepayment risk")
+st.caption(f"📊 {len(schedule)} total payments | {frequency_option} | {'With' if extra_payment > 0 else 'Without'} extra payments")
