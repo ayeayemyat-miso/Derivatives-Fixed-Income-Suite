@@ -4,12 +4,11 @@ import os
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
-from scipy.optimize import minimize_scalar
-import yfinance as yf
 import warnings
 warnings.filterwarnings('ignore')
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from utils.term_structure import bootstrap_yield_curve, fetch_treasury_curve
 
 st.set_page_config(page_title="Term Structure", layout="wide")
 
@@ -25,7 +24,7 @@ with st.expander("📖 What is Term Structure? Click to learn", expanded=True):
     
     **Term Structure** = How interest rates change with different time horizons.
     
-    ### Real-World Example:
+    ### Illustrative Example (not current rates):
     
     | Investment | Time Horizon | Interest Rate |
     |------------|--------------|---------------|
@@ -55,79 +54,28 @@ st.subheader("📊 Choose Your Method")
 
 method = st.radio(
     "Select how you want to estimate the term structure:",
-    ["📈 Method 1: Use Real Treasury Data (Yahoo Finance)", 
+    ["📈 Method 1: Official US Treasury Yields", 
      "📝 Method 2: Enter Your Own Bond Data",
      "📐 Method 3: Nelson-Siegel Model (Smooth Curve)"],
     index=0
 )
 
 # ========== METHOD 1: REAL DATA ==========
-if method == "📈 Method 1: Use Real Treasury Data (Yahoo Finance)":
-    st.markdown("### Downloading Real US Treasury Yields")
-    st.info("📡 Fetching current US Treasury yield curve data...")
-    
-    # Treasury ETF tickers as proxies
-    treasury_data = {
-        '1-3 months': 'BIL',
-        '1-3 years': 'SHY',
-        '3-7 years': 'IEI',
-        '7-10 years': 'IEF',
-        '10-20 years': 'TLH',
-        '20+ years': 'TLT'
-    }
-    
-    maturities = {
-        'BIL': 0.25,
-        'SHY': 2.0,
-        'IEI': 5.0,
-        'IEF': 8.5,
-        'TLH': 15.0,
-        'TLT': 25.0
-    }
+if method == "📈 Method 1: Official US Treasury Yields":
+    @st.cache_data(ttl=3600, show_spinner="Downloading US Treasury yields...")
+    def load_treasury_curve():
+        return fetch_treasury_curve()
     
     try:
-        with st.spinner("Fetching real-time treasury data..."):
-            yields_data = {}
-            for name, ticker in treasury_data.items():
-                try:
-                    etf = yf.Ticker(ticker)
-                    info = etf.info
-                    sec_yield = info.get('thirtyDayAverageYield', None)
-                    if sec_yield:
-                        yields_data[name] = sec_yield * 100
-                    else:
-                        dividend_yield = info.get('dividendYield', 0.04)
-                        yields_data[name] = dividend_yield * 100
-                except:
-                    fallback = {
-                        '1-3 months': 5.25,
-                        '1-3 years': 4.75,
-                        '3-7 years': 4.50,
-                        '7-10 years': 4.40,
-                        '10-20 years': 4.45,
-                        '20+ years': 4.50
-                    }
-                    yields_data[name] = fallback.get(name, 4.5)
-            
-            plot_data = pd.DataFrame({
-                'Maturity (Years)': [maturities[t] for t in treasury_data.values()],
-                'Yield (%)': [yields_data[name] for name in treasury_data.keys()],
-                'Treasury': list(treasury_data.keys())
-            })
-            plot_data = plot_data.sort_values('Maturity (Years)')
-            
-            st.success("✅ Data retrieved successfully!")
-            
+        curve_date, plot_data = load_treasury_curve()
     except Exception as e:
-        st.warning(f"Could not fetch live data. Using sample data.")
-        plot_data = pd.DataFrame({
-            'Maturity (Years)': [0.25, 1, 2, 3, 5, 7, 10, 20, 30],
-            'Yield (%)': [5.25, 5.00, 4.75, 4.65, 4.55, 4.50, 4.45, 4.50, 4.55],
-            'Treasury': ['3mo', '1yr', '2yr', '3yr', '5yr', '7yr', '10yr', '20yr', '30yr']
-        })
+        st.error(f"Could not download US Treasury yields, so no curve is shown. ({e})")
+        st.stop()
+    
+    st.caption(f"Par yields for {curve_date:%d %B %Y}. Source: US Department of the Treasury.")
     
     # Display yield curve
-    st.subheader("📈 Current US Treasury Yield Curve")
+    st.subheader("📈 Latest US Treasury Yield Curve")
     
     fig = go.Figure()
     fig.add_trace(go.Scatter(
@@ -191,39 +139,28 @@ elif method == "📝 Method 2: Enter Your Own Bond Data":
         }
     )
     
-    if len(edited_bonds) < 2:
+    if len(edited_bonds.dropna()) < 2:
         st.warning("⚠️ Please enter at least 2 bonds to estimate the curve")
         st.stop()
     
-    # Bootstrap function
-    def bootstrap_curve(bond_df):
-        zero_rates = []
-        
-        for i, row in bond_df.iterrows():
-            maturity = row['Maturity (years)']
-            coupon = row['Coupon Rate (%)'] / 100
-            price = row['Bond Price ($)']
-            
-            def objective(rate):
-                pv = 0
-                n_periods = int(maturity * 2)
-                for t in range(1, n_periods + 1):
-                    if t < n_periods:
-                        pv += (coupon * 100 / 2) * np.exp(-rate * (t/2))
-                    else:
-                        pv += (coupon * 100 / 2 + 100) * np.exp(-rate * (t/2))
-                return abs(pv - price)
-            
-            result = minimize_scalar(objective, bounds=(0, 0.20), method='bounded')
-            zero_rates.append({
-                'Maturity': maturity,
-                'Zero Rate (%)': result.x * 100
-            })
-        
-        return pd.DataFrame(zero_rates)
+    bonds = edited_bonds.dropna().rename(columns={
+        'Maturity (years)': 'maturity',
+        'Coupon Rate (%)': 'coupon',
+        'Bond Price ($)': 'price'
+    })
     
-    # Calculate curve
-    zero_curve = bootstrap_curve(edited_bonds)
+    try:
+        zero_rates = bootstrap_yield_curve(bonds)
+    except ValueError as e:
+        st.error(str(e))
+        st.stop()
+    
+    zero_curve = pd.DataFrame({
+        'Maturity': zero_rates['maturity'],
+        'Zero Rate (%)': zero_rates['zero_rate'] * 100
+    })
+    st.caption("Coupons are paid twice a year. Zero rates are continuously compounded, "
+               "with straight lines between maturities.")
     
     # Display results
     st.subheader("📈 Bootstrapped Zero-Coupon Yield Curve")

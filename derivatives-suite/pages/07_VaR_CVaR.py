@@ -10,6 +10,7 @@ import warnings
 warnings.filterwarnings('ignore')
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from utils import risk
 
 st.set_page_config(page_title="VaR & CVaR Analysis", layout="wide")
 
@@ -147,20 +148,11 @@ weights = np.ones(len(tickers)) / len(tickers)
 portfolio_returns = returns.dot(weights)
 
 # ========== VAR CALCULATIONS ==========
-# Historical VaR (Non-parametric)
-historical_var = np.percentile(portfolio_returns * horizon, (1 - confidence) * 100)
-
-# Normal distribution VaR (Parametric)
-mu = portfolio_returns.mean() * horizon
-sigma = portfolio_returns.std() * np.sqrt(horizon)
-from scipy import stats
-z_score = stats.norm.ppf(confidence)
-normal_var = mu - z_score * sigma
-
-# CVaR (Expected Shortfall) - Historical method
-losses = portfolio_returns * horizon
-var_threshold = np.percentile(losses, (1 - confidence) * 100)
-cvar = losses[losses <= var_threshold].mean()
+# Daily results are scaled to the horizon by the square root of time
+historical_var = risk.historical_var(portfolio_returns, confidence, horizon)
+normal_var = risk.normal_var(portfolio_returns, confidence, horizon)
+cvar = risk.historical_cvar(portfolio_returns, confidence, horizon)
+scaled_returns = portfolio_returns * np.sqrt(horizon)
 
 # Convert to dollar amounts (assuming $1,000,000 portfolio)
 portfolio_value = 1_000_000
@@ -199,7 +191,7 @@ st.info(f"""
   → When losses exceed {abs(historical_var)*100:.2f}%, the AVERAGE loss is {abs(cvar)*100:.2f}%
 
 - **On a $1,000,000 portfolio:**  
-  → Worst expected loss (95% confidence): **${var_dollar:,.0f}**  
+  → Loss not expected to be exceeded ({confidence*100:.0f}% confidence): **${var_dollar:,.0f}**  
   → Average loss in extreme scenarios: **${cvar_dollar:,.0f}**
 """)
 
@@ -210,7 +202,7 @@ fig = go.Figure()
 
 # Histogram of returns
 fig.add_trace(go.Histogram(
-    x=portfolio_returns * horizon * 100,
+    x=scaled_returns * 100,
     nbinsx=50,
     name='Portfolio Returns',
     marker_color='lightblue',
@@ -238,9 +230,9 @@ fig.add_vline(
 )
 
 # Shade the tail region
-tail_mask = (portfolio_returns * horizon * 100) <= (historical_var * 100)
+tail_mask = scaled_returns <= historical_var
 if any(tail_mask):
-    tail_returns = portfolio_returns[tail_mask] * horizon * 100
+    tail_returns = scaled_returns[tail_mask] * 100
     fig.add_trace(go.Histogram(
         x=tail_returns,
         nbinsx=20,
@@ -250,8 +242,8 @@ if any(tail_mask):
     ))
 
 fig.update_layout(
-    title=f'{horizon}-Day Portfolio Return Distribution (Based on {trading_days} trading days)',
-    xaxis_title=f'{horizon}-Day Return (%)',
+    title=f'Daily Portfolio Returns Scaled to {horizon} Days (√{horizon}, {trading_days} trading days)',
+    xaxis_title=f'Daily Return × √{horizon} (%)',
     yaxis_title='Frequency',
     barmode='overlay',
     height=500
@@ -299,10 +291,12 @@ else:
 st.subheader("📋 Individual Stock Risk Metrics")
 
 stock_metrics = []
+stock_vars = []
 for ticker in tickers:
     stock_returns = returns[ticker]
-    stock_var = np.percentile(stock_returns * horizon, (1 - confidence) * 100)
-    stock_cvar = stock_returns[stock_returns * horizon <= stock_var * horizon].mean() if any(stock_returns * horizon <= stock_var * horizon) else stock_var
+    stock_var = risk.historical_var(stock_returns, confidence, horizon)
+    stock_cvar = risk.historical_cvar(stock_returns, confidence, horizon)
+    stock_vars.append(stock_var)
     stock_vol = stock_returns.std() * np.sqrt(252) * 100
     stock_return = stock_returns.mean() * 252 * 100
     stock_sharpe = stock_return / stock_vol if stock_vol > 0 else 0
@@ -323,10 +317,9 @@ st.dataframe(stock_df, use_container_width=True)
 st.subheader("📊 Diversification Benefit")
 
 # Calculate average individual risk
-avg_individual_var = np.mean([float(s['VaR (%)'].replace('%', '')) for s in stock_metrics]) / 100
+avg_individual_var = np.mean(np.abs(stock_vars))
 portfolio_var_abs = abs(historical_var)
-
-benefit = (avg_individual_var - portfolio_var_abs) / avg_individual_var * 100 if avg_individual_var > 0 else 0
+benefit = risk.diversification_benefit(stock_vars, historical_var)
 
 col_b1, col_b2 = st.columns(2)
 
@@ -344,39 +337,21 @@ if benefit > 20:
 elif benefit > 0:
     st.info(f"📉 Some diversification benefit: {benefit:.0f}% risk reduction.")
 else:
-    st.warning("⚠️ No diversification benefit - stocks are highly correlated!")
+    st.warning("⚠️ No diversification benefit: portfolio VaR is not below the average individual VaR.")
 
 # ========== REGULATORY CONTEXT ==========
 with st.expander("🏛️ Why VaR and CVaR Matter for Regulators (Basel Framework)"):
     st.markdown(f"""
-    ### Basel III Capital Requirements
+    ### Where These Measures Are Used
     
-    **Market Risk Capital = max(VaR, avg VaR × 3) + SVaR + CVaR**
-    
-    ### Your Portfolio Would Require:
-    
-    | Metric | Your Value | Regulatory Use |
+    | Measure | Your Value | Regulatory Use |
     |--------|-----------|----------------|
-    | 10-day 99% VaR | {abs(historical_var)*100:.2f}% | Basel standard VaR |
-    | CVaR (Expected Shortfall) | {abs(cvar)*100:.2f}% | Basel III.5 requirement |
+    | {horizon}-day {confidence*100:.0f}% VaR | {abs(historical_var)*100:.2f}% | Basel 2.5 used 10-day 99% VaR plus a stressed VaR |
+    | {horizon}-day {confidence*100:.0f}% CVaR | {abs(cvar)*100:.2f}% | The 2019 market risk standard uses 97.5% Expected Shortfall |
     
-    ### Key Regulatory Requirements:
+    Banks also backtest: they compare daily VaR with actual daily results and count the exceptions.
     
-    **1. Backtesting (Basel II.5)**
-    - Compare daily VaR to actual losses
-    - More than 4 exceptions in 250 days = penalty
-    
-    **2. CVaR (Basel III.5 - 2019)**
-    - Replaces VaR for market risk
-    - Captures tail risk better
-    
-    **3. Stress VaR (SVaR)**
-    - Based on 1-year stressed period
-    - Captures crisis behavior
-    
-    **4. Trading Book vs Banking Book**
-    - Trading book: Mark-to-market, daily VaR
-    - Banking book: Hold-to-maturity, different rules
+    This page is a learning tool. It does not calculate regulatory capital.
     
     **Source:** Basel Committee on Banking Supervision (2019)
     """)
@@ -387,8 +362,9 @@ with st.expander("📚 How VaR and CVaR Are Calculated"):
     ### Methodology Used in This Calculator
     
     **1. Historical Simulation (Non-parametric)**
-    - VaR = percentile(historical_returns × horizon, 1 - confidence)
-    - CVaR = mean(returns[returns ≤ VaR])
+    - Daily VaR = percentile(daily returns, 1 - confidence)
+    - {horizon}-day VaR = daily VaR × √{horizon}
+    - CVaR = mean(daily returns at or below daily VaR) × √{horizon}
     
     **Your Results:**
     - VaR: {abs(historical_var)*100:.2f}%
@@ -403,7 +379,7 @@ with st.expander("📚 How VaR and CVaR Are Calculated"):
     - Where Σ is the variance-covariance matrix
     
     ### Key Assumptions:
-    - Returns are independent and identically distributed
+    - Returns are independent and identically distributed (needed for √time scaling)
     - Historical data predicts future (not always true)
     - No extreme events (but CVaR helps)
     
@@ -420,5 +396,5 @@ st.caption(f"""
 ---
 📊 **Data Summary:** {len(tickers)} stocks | {trading_days} trading days | {start_date} to {end_date} | {period_label}
 📐 **Methodology:** Historical Simulation (VaR & CVaR) + Normal Distribution
-🏛️ **Regulatory Standard:** Basel III.5 compliant (CVaR / Expected Shortfall)
+ℹ️ Educational tool, not a regulatory calculation
 """)
