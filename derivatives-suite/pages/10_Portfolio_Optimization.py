@@ -5,15 +5,25 @@ import numpy as np
 import pandas as pd
 import yfinance as yf
 import plotly.graph_objects as go
-import warnings
-warnings.filterwarnings('ignore')
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from utils.portfolio import efficient_frontier, max_sharpe, min_variance, portfolio_stats
 
 st.set_page_config(page_title="Portfolio Optimization", layout="wide")
 
 st.title("⚖️ Modern Portfolio Theory")
-st.markdown("Optimize portfolio weights using Markowitz efficient frontier")
+st.markdown("Find the maximum Sharpe and minimum variance portfolios with an optimiser. "
+            "Weights are long-only and add up to 100%.")
+
+
+@st.cache_data(ttl=3600, show_spinner="Downloading data...")
+def load_prices(stocks, period):
+    data = yf.download(list(stocks), period=period, auto_adjust=True, progress=False)
+    if data.empty:
+        raise ValueError("Yahoo Finance returned no prices.")
+    return data['Close']
+
 
 # Stock selection
 st.subheader("📊 Portfolio Selection")
@@ -23,136 +33,111 @@ tickers = st.multiselect(
     default=['AAPL', 'MSFT', 'GOOGL', 'AMZN', 'META']
 )
 
-period = st.selectbox("Data Period", ["1y", "2y", "3y", "6mo"], index=0)
+col_in1, col_in2 = st.columns(2)
+with col_in1:
+    period = st.selectbox("Data Period", ["1y", "2y", "3y", "6mo"], index=0)
+with col_in2:
+    risk_free = st.number_input("Risk-Free Rate (% a year)", 0.0, 15.0, 4.0, 0.25) / 100
 
 if len(tickers) >= 2:
-    # Download data - FIXED: Handle MultiIndex correctly
-    with st.spinner("Downloading data..."):
-        data = yf.download(tickers, period=period)
-        
-        # Extract Adjusted Close prices
-        if 'Adj Close' in data.columns:
-            # Single ticker case or when data is not MultiIndex
-            if len(tickers) == 1:
-                prices = pd.DataFrame(data['Adj Close'])
-                prices.columns = tickers
-            else:
-                prices = data['Adj Close']
-        else:
-            # Fallback to Close if Adj Close not available
-            if len(tickers) == 1:
-                prices = pd.DataFrame(data['Close'])
-                prices.columns = tickers
-            else:
-                prices = data['Close']
-        
-        # Ensure we have all tickers
-        if isinstance(prices, pd.Series):
-            prices = pd.DataFrame(prices)
-            prices.columns = tickers if len(tickers) > 1 else [tickers[0]]
-    
+    try:
+        close = load_prices(tuple(sorted(tickers)), period)
+    except Exception as e:
+        st.error(f"Could not download prices. Please try again in a few minutes. ({e})")
+        st.stop()
+
+    # Yahoo returns the stocks in alphabetical order, so select them by name
+    prices = close.reindex(columns=tickers).dropna(axis=1, how='all')
+    missing = [t for t in tickers if t not in prices.columns]
+    if missing:
+        st.warning(f"No prices found for: {', '.join(missing)}. They are left out.")
+    if len(prices.columns) < 2:
+        st.error("Prices for at least 2 stocks are needed.")
+        st.stop()
+
     # Calculate returns
-    returns = prices.pct_change().dropna()
-    
+    returns = prices.dropna().pct_change().dropna()
+
     # Check if we have enough data
-    if len(returns) < 10:
+    if len(returns) < 30:
         st.error("Not enough data available for selected period. Try a longer period.")
         st.stop()
-    
+
     # Calculate annualized statistics
     mean_returns = returns.mean() * 252
     cov_matrix = returns.cov() * 252
-    
-    # Generate random portfolios
-    n_portfolios = st.slider("Number of random portfolios", 500, 5000, 1000, 500)
-    
-    results = np.zeros((3, n_portfolios))
-    weights_record = []
-    
-    for i in range(n_portfolios):
-        weights = np.random.random(len(tickers))
-        weights /= np.sum(weights)
-        weights_record.append(weights)
-        
-        portfolio_return = np.sum(mean_returns * weights)
-        portfolio_std = np.sqrt(np.dot(weights.T, np.dot(cov_matrix, weights)))
-        
-        results[0,i] = portfolio_return
-        results[1,i] = portfolio_std
-        results[2,i] = portfolio_return / portfolio_std if portfolio_std > 0 else 0
-    
-    # Find optimal portfolios
-    max_sharpe_idx = np.argmax(results[2])
-    min_vol_idx = np.argmin(results[1])
-    
+
+    if mean_returns.max() <= risk_free:
+        st.error("None of these stocks returned more than the risk-free rate in this period, "
+                 "so there is no meaningful maximum Sharpe portfolio. Try other stocks or another period.")
+        st.stop()
+
+    try:
+        portfolios = {
+            'Max Sharpe': max_sharpe(mean_returns, cov_matrix, risk_free),
+            'Min Variance': min_variance(mean_returns, cov_matrix),
+            'Equal Weight': pd.Series(1 / len(mean_returns), index=mean_returns.index),
+        }
+        stats = {name: portfolio_stats(w, mean_returns, cov_matrix, risk_free)
+                 for name, w in portfolios.items()}
+        frontier = efficient_frontier(mean_returns, cov_matrix)
+    except ValueError as e:
+        st.error(f"{e} Try other stocks or another period.")
+        st.stop()
+
+    # Random portfolios are only a background for the chart
+    n_portfolios = st.slider("Random portfolios shown on the chart", 500, 5000, 1000, 500)
+    random_weights = np.random.default_rng(0).dirichlet(np.ones(len(mean_returns)), n_portfolios)
+    random_ret = random_weights @ mean_returns.to_numpy()
+    random_vol = np.sqrt(np.einsum('ij,jk,ik->i', random_weights, cov_matrix.to_numpy(), random_weights))
+    random_sharpe = (random_ret - risk_free) / random_vol
+
     # Display
     st.subheader("📈 Efficient Frontier")
-    
+
     fig = go.Figure()
-    fig.add_trace(go.Scatter(x=results[1,:]*100, y=results[0,:]*100, 
-                             mode='markers', 
-                             marker=dict(color=results[2,:], colorscale='Viridis', showscale=True,
-                                        colorbar=dict(title="Sharpe Ratio")),
-                             text=[f'Sharpe: {s:.2f}' for s in results[2,:]],
+    fig.add_trace(go.Scatter(x=random_vol*100, y=random_ret*100, mode='markers',
+                             marker=dict(size=4, color=random_sharpe, colorscale='Viridis', showscale=True,
+                                         opacity=0.6, colorbar=dict(title="Sharpe Ratio")),
+                             text=[f'{v:.2f}' for v in random_sharpe],
                              name='Random Portfolios',
                              hovertemplate='Return: %{y:.2f}%<br>Risk: %{x:.2f}%<br>Sharpe: %{text}<extra></extra>'))
-    
-    fig.add_trace(go.Scatter(x=[results[1,max_sharpe_idx]*100], y=[results[0,max_sharpe_idx]*100],
-                             mode='markers', marker=dict(size=15, color='red', symbol='star'), 
-                             name='Max Sharpe Ratio'))
-    
-    fig.add_trace(go.Scatter(x=[results[1,min_vol_idx]*100], y=[results[0,min_vol_idx]*100],
-                             mode='markers', marker=dict(size=15, color='green', symbol='circle'),
-                             name='Min Variance'))
-    
+    fig.add_trace(go.Scatter(x=frontier['Volatility']*100, y=frontier['Return']*100, mode='lines',
+                             line=dict(color='orange', width=3), name='Efficient Frontier'))
+    for name, color, symbol in [('Max Sharpe', 'red', 'star'), ('Min Variance', 'green', 'circle')]:
+        fig.add_trace(go.Scatter(x=[stats[name][1]*100], y=[stats[name][0]*100], mode='markers',
+                                 marker=dict(size=15, color=color, symbol=symbol), name=name))
     fig.update_layout(title='Efficient Frontier',
                       xaxis_title='Annualized Volatility (%)',
                       yaxis_title='Annualized Return (%)',
-                      hovermode='closest')
-    st.plotly_chart(fig, use_container_width=True)
-    
+                      hovermode='closest',
+                      legend=dict(orientation='h', yanchor='bottom', y=1.02, x=0))
+    st.plotly_chart(fig, width="stretch")
+
     # Optimal portfolio weights
     st.subheader("🎯 Optimal Portfolio Weights")
-    
-    col_w1, col_w2 = st.columns(2)
-    
-    with col_w1:
-        st.markdown("**📈 Maximum Sharpe Ratio Portfolio**")
-        optimal_weights = weights_record[max_sharpe_idx]
-        weight_df = pd.DataFrame({'Stock': tickers, 'Weight %': optimal_weights * 100})
-        weight_df = weight_df.sort_values('Weight %', ascending=False)
-        st.dataframe(weight_df, use_container_width=True)
-        
-        st.metric("Expected Annual Return", f"{results[0,max_sharpe_idx]*100:.2f}%")
-        st.metric("Expected Annual Volatility", f"{results[1,max_sharpe_idx]*100:.2f}%")
-        st.metric("Sharpe Ratio", f"{results[2,max_sharpe_idx]:.3f}")
-    
-    with col_w2:
-        st.markdown("**🛡️ Minimum Variance Portfolio**")
-        min_var_weights = weights_record[min_vol_idx]
-        weight_df2 = pd.DataFrame({'Stock': tickers, 'Weight %': min_var_weights * 100})
-        weight_df2 = weight_df2.sort_values('Weight %', ascending=False)
-        st.dataframe(weight_df2, use_container_width=True)
-        
-        st.metric("Expected Annual Return", f"{results[0,min_vol_idx]*100:.2f}%")
-        st.metric("Expected Annual Volatility", f"{results[1,min_vol_idx]*100:.2f}%")
-        st.metric("Sharpe Ratio", f"{results[2,min_vol_idx]:.3f}")
-    
+
+    weight_tables = {}
+    for column, name, title in zip(st.columns(2), ['Max Sharpe', 'Min Variance'],
+                                   ['**📈 Maximum Sharpe Ratio Portfolio**', '**🛡️ Minimum Variance Portfolio**']):
+        with column:
+            st.markdown(title)
+            table = (portfolios[name] * 100).round(2).rename_axis('Stock').reset_index(name='Weight %')
+            weight_tables[name] = table.sort_values('Weight %', ascending=False)
+            st.dataframe(weight_tables[name], width="stretch", hide_index=True)
+            st.metric("Annual Return (past data)", f"{stats[name][0]*100:.2f}%")
+            st.metric("Annual Volatility", f"{stats[name][1]*100:.2f}%")
+            st.metric("Sharpe Ratio", f"{stats[name][2]:.3f}")
+
     # Equal weights comparison
     st.subheader("📊 Strategy Comparison")
-    equal_weights = np.ones(len(tickers)) / len(tickers)
-    eq_return = np.sum(mean_returns * equal_weights)
-    eq_std = np.sqrt(np.dot(equal_weights.T, np.dot(cov_matrix, equal_weights)))
-    eq_sharpe = eq_return / eq_std if eq_std > 0 else 0
-    
-    comparison = pd.DataFrame({
-        'Strategy': ['Max Sharpe', 'Min Variance', 'Equal Weight'],
-        'Return (%)': [results[0,max_sharpe_idx]*100, results[0,min_vol_idx]*100, eq_return*100],
-        'Risk (%)': [results[1,max_sharpe_idx]*100, results[1,min_vol_idx]*100, eq_std*100],
-        'Sharpe Ratio': [results[2,max_sharpe_idx], results[2,min_vol_idx], eq_sharpe]
-    })
-    st.dataframe(comparison, use_container_width=True)
-    
+    comparison = pd.DataFrame(
+        [(name, ret*100, vol*100, sharpe) for name, (ret, vol, sharpe) in stats.items()],
+        columns=['Strategy', 'Return (%)', 'Risk (%)', 'Sharpe Ratio'])
+    st.dataframe(comparison.round(3), width="stretch", hide_index=True)
+    st.caption("The optimal weights are chosen with hindsight on this same period, so they look better "
+               "than they would have been in practice. This is not a forecast or investment advice.")
+
     # Pie chart of optimal portfolio
     st.subheader("🥧 Optimal Portfolio Allocation")
     
@@ -160,17 +145,17 @@ if len(tickers) >= 2:
     
     with col_p1:
         st.markdown("**Max Sharpe Portfolio**")
-        fig_pie1 = go.Figure(data=[go.Pie(labels=weight_df['Stock'], values=weight_df['Weight %'], 
+        fig_pie1 = go.Figure(data=[go.Pie(labels=weight_tables['Max Sharpe']['Stock'], values=weight_tables['Max Sharpe']['Weight %'], 
                                           hole=0.3, textinfo='percent', textposition='auto')])
         fig_pie1.update_layout(height=400)
-        st.plotly_chart(fig_pie1, use_container_width=True)
+        st.plotly_chart(fig_pie1, width="stretch")
     
     with col_p2:
         st.markdown("**Min Variance Portfolio**")
-        fig_pie2 = go.Figure(data=[go.Pie(labels=weight_df2['Stock'], values=weight_df2['Weight %'],
+        fig_pie2 = go.Figure(data=[go.Pie(labels=weight_tables['Min Variance']['Stock'], values=weight_tables['Min Variance']['Weight %'],
                                           hole=0.3, textinfo='percent', textposition='auto')])
         fig_pie2.update_layout(height=400)
-        st.plotly_chart(fig_pie2, use_container_width=True)
+        st.plotly_chart(fig_pie2, width="stretch")
     
     # Correlation matrix heatmap
     st.subheader("📊 Correlation Matrix")
@@ -187,14 +172,14 @@ if len(tickers) >= 2:
         textfont={"size": 10}
     ))
     fig_heat.update_layout(title='Stock Return Correlations', height=500)
-    st.plotly_chart(fig_heat, use_container_width=True)
+    st.plotly_chart(fig_heat, width="stretch")
     
     with st.expander("📚 Markowitz Modern Portfolio Theory"):
         st.markdown("""
         **Key Concepts:**
         
         1. **Diversification Benefit:** Portfolio risk < weighted average of individual risks
-           - Correlation < 1 reduces portfolio variance
+           - Correlation < 1 between stocks reduces portfolio risk
         
         2. **Efficient Frontier:** Set of optimal portfolios offering highest return for given risk
            - Portfolios below frontier are suboptimal
@@ -207,13 +192,12 @@ if len(tickers) >= 2:
         
         - The **Max Sharpe portfolio** balances risk and return
         - The **Min Variance portfolio** minimizes risk regardless of return
-        - Diversification benefit: Individual stock volatilities are typically 25-40%, 
-          but portfolio risk is lower
+        - Both are found with an optimiser (SLSQP), not picked from the random portfolios
         
         **Limitations:**
-        - Assumes normal returns (not true in practice)
+        - Uses only average return and volatility, so it ignores extreme losses
         - Sensitive to input parameters (estimation error)
-        - Historical returns may not predict future
+        - Past returns may not predict future returns
         - Correlations change during market stress
         """)
     

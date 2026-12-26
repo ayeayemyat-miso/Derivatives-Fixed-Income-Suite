@@ -8,10 +8,12 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from utils import risk
-from utils.black_model import black_1976_call, black_1976_put
-from utils.bond import duration_macaulay, price_bond, ytm_bisection
+from utils.black_model import black_1976_call, black_1976_greeks, black_1976_put
+from utils.bond import accrued_interest, duration_macaulay, price_bond, ytm_bisection
 from utils.eso_model import black_scholes, hull_white_eso
 from utils.mortgage import amortization_schedule, monthly_payment, refinancing_rate, strip_values
+from utils.portfolio import efficient_frontier, max_sharpe, min_variance, portfolio_stats
+from utils.taylor import fit_rule, load_data
 from utils.term_structure import bootstrap_yield_curve, forward_rates, parse_treasury_csv
 
 
@@ -48,6 +50,65 @@ def test_normal_var_matches_excel():
     returns = (x - x.mean()) / x.std(ddof=1) * 0.013938784336226976
     var = risk.normal_var(returns, 0.99, 10, include_mean=False)
     assert var == pytest.approx(-0.10254147419037457)
+
+
+# ---------- Bonds: special cases ----------
+
+def test_bond_price_at_and_near_zero_yield():
+    # At zero yield the price is all payments added together
+    for ytm in (0, 1e-18, -8.7e-19, 1e-10):
+        assert price_bond(1000, 0.05, 10, ytm, 2) == pytest.approx(1500)
+
+
+def test_maturity_between_coupon_dates():
+    assert price_bond(1000, 0, 10.5, 0.06, 1) == pytest.approx(1000 / 1.06 ** 10.5)
+    assert duration_macaulay(1000, 0, 10.5, 0.06, 1) == pytest.approx(10.5)
+    assert accrued_interest(1000, 0.06, 10.5, 1) == pytest.approx(30)
+    assert accrued_interest(1000, 0.06, 10, 2) == 0
+    assert price_bond(1000, 0.06, 10.5, 0.05, 1) == pytest.approx(
+        price_bond(1000, 0.06, 11, 0.05, 1) * 1.05 ** 0.5)
+
+
+def test_duration_matches_a_small_yield_change():
+    base = price_bond(1000, 0.05, 10, 0.06, 2)
+    slope = (price_bond(1000, 0.05, 10, 0.0601, 2) - price_bond(1000, 0.05, 10, 0.0599, 2)) / 0.0002
+    modified = duration_macaulay(1000, 0.05, 10, 0.06, 2) / 1.03
+    assert modified == pytest.approx(-slope / base, rel=1e-5)
+
+
+@pytest.mark.parametrize("face, price", [(1000, 1600), (100000, 2000), (1000, 1500)])
+def test_ytm_outside_the_usual_range(face, price):
+    ytm = ytm_bisection(face, 0.05, 10, price, 2)
+    assert price_bond(face, 0.05, 10, ytm, 2) == pytest.approx(price, abs=1e-5)
+
+
+def test_ytm_rejects_impossible_prices():
+    with pytest.raises(ValueError):
+        ytm_bisection(100000, 0, 1, 100, 1)
+
+
+# ---------- Black (1976) Greeks ----------
+
+def test_black_greeks_match_small_changes():
+    F, K, T, r, sigma = 120.9, 100, 1, 0.05, 0.2
+    call, put, vega = black_1976_greeks(F, K, T, r, sigma)
+    for price, delta in ((black_1976_call, call), (black_1976_put, put)):
+        assert delta == pytest.approx((price(F + .01, K, T, r, sigma) - price(F - .01, K, T, r, sigma)) / .02, abs=1e-6)
+        assert vega == pytest.approx((price(F, K, T, r, .2001) - price(F, K, T, r, .1999)) / .02, abs=1e-6)
+
+
+# ---------- Taylor Rule ----------
+
+def test_taylor_rule_matches_excel():
+    data = load_data()
+    assert len(data) == 77 and data["from_2000"].sum() == 28
+    simple = fit_rule(data, ["inflation", "unemployment"])
+    assert simple.rsquared == pytest.approx(0.5552073666487835)
+    assert simple.params.tolist() == pytest.approx([5.311660677807988, 1.424146014524769, -0.8975691974222951])
+    shift = fit_rule(data, ["inflation", "unemployment", "from_2000"])
+    assert shift.rsquared == pytest.approx(0.8482695667780619)
+    assert shift.params.tolist() == pytest.approx(
+        [9.20812261596594, 1.1987901634756433, -1.3041857578123492, -2.6720401181567763])
 
 
 # ---------- VaR and CVaR ----------
@@ -136,7 +197,7 @@ def test_parse_treasury_csv_rejects_empty_file():
 ESO = dict(S=100, K=100, T=10, r=0.06, sigma=0.2, q=0, vesting=2, exit_rate=0.04, multiple=2)
 
 
-@pytest.mark.parametrize("change, excel", [
+@pytest.mark.parametrize("change, expected", [
     ({}, 34.96051946704915),
     ({"S": 40}, 3.995451721697814),
     ({"S": 90}, 28.871208827729344),
@@ -147,13 +208,27 @@ ESO = dict(S=100, K=100, T=10, r=0.06, sigma=0.2, q=0, vesting=2, exit_rate=0.04
     ({"vesting": 5}, 34.34866941007184),
     ({"exit_rate": 0.15}, 23.78354669025663),
 ])
-def test_eso_matches_excel(change, excel):
-    assert hull_white_eso(**{**ESO, **change}, min_steps=50) == pytest.approx(excel, abs=1e-6)
+def test_eso_matches_published_vba(change, expected):
+    assert hull_white_eso(**{**ESO, **change}, min_steps=50) == pytest.approx(expected, abs=1e-6)
 
 
 def test_eso_without_employee_features_is_black_scholes():
     value = hull_white_eso(100, 100, 5, 0.04, 0.35, 0.02, 0, 0, 1000, min_steps=1000)
     assert value == pytest.approx(black_scholes(100, 100, 5, 0.04, 0.35, 0.02), abs=0.02)
+
+
+@pytest.mark.parametrize("change, expected", [
+    # From a separate finite-difference solver, for stock prices close to the exercise level
+    ({"S": 149, "vesting": 0}, 49.448),
+    ({"S": 105, "multiple": 1.1, "vesting": 0}, 9.195),
+    ({"S": 149}, 56.346),
+    ({"S": 150}, 57.059),
+    ({"S": 152}, 58.493),
+    ({"S": 200}, 95.131),
+])
+def test_eso_near_and_above_the_exercise_level(change, expected):
+    base = dict(S=100, K=100, T=5, r=0.04, sigma=0.35, q=0.02, vesting=2, exit_rate=0.05, multiple=1.5)
+    assert hull_white_eso(**{**base, **change}) == pytest.approx(expected, abs=0.03)
 
 
 # ---------- IO/PO strips ----------
@@ -175,3 +250,42 @@ def test_strips_react_to_market_rates():
     low = strip_values(loan, 0.04, 12, refinancing_rate(0.05, 0.04))
     high = strip_values(loan, 0.06, 12, refinancing_rate(0.05, 0.06))
     assert low[0] < high[0] and low[1] > high[1]  # refinancing hurts IO, helps PO
+
+
+# ---------- Portfolio optimisation ----------
+
+MEAN = pd.Series({"MSFT": 0.08, "AAPL": 0.12, "KO": 0.05})
+COV = pd.DataFrame(np.diag([0.04, 0.09, 0.01]), index=MEAN.index, columns=MEAN.index)
+
+
+def test_uncorrelated_portfolios_match_the_exact_formulas():
+    # With no correlation: min variance ~ 1/variance, max Sharpe ~ excess return/variance
+    inverse = 1 / pd.Series(np.diag(COV), index=MEAN.index)
+    tangent = (MEAN - 0.02) * inverse
+    assert np.allclose(min_variance(MEAN, COV), inverse / inverse.sum(), atol=1e-4)
+    assert np.allclose(max_sharpe(MEAN, COV, 0.02), tangent / tangent.sum(), atol=1e-4)
+
+
+def test_stock_order_does_not_change_the_answer():
+    # Yahoo sorts stocks alphabetically; weights must stay with the right stock
+    order = sorted(MEAN.index)
+    first = max_sharpe(MEAN, COV, 0.02)
+    second = max_sharpe(MEAN[order], COV.loc[order, order], 0.02)
+    assert np.allclose(first, second[first.index], atol=1e-4)
+    assert portfolio_stats(first, MEAN, COV) == pytest.approx(portfolio_stats(first[order], MEAN, COV))
+
+
+def test_frontier_beats_random_portfolios():
+    frontier = efficient_frontier(MEAN, COV)
+    assert frontier["Volatility"].is_monotonic_increasing
+    best = portfolio_stats(max_sharpe(MEAN, COV, 0.02), MEAN, COV, 0.02)[2]
+    for row in np.random.default_rng(1).dirichlet(np.ones(3), 300):
+        ret, vol, sharpe = portfolio_stats(pd.Series(row, index=MEAN.index), MEAN, COV, 0.02)
+        assert sharpe <= best + 1e-9
+        if ret >= frontier["Return"].iloc[0]:
+            assert vol >= np.interp(ret, frontier["Return"], frontier["Volatility"]) - 1e-3
+
+
+def test_max_sharpe_needs_a_return_above_the_risk_free_rate():
+    with pytest.raises(ValueError):
+        max_sharpe(MEAN, COV, 0.2)

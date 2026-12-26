@@ -51,7 +51,7 @@ bs_value = black_scholes(S, K, T, r, sigma, q, "call")
 eso_value = eso_value_with()
 no_exit_value = eso_value_with(exit_rate=0.0)
 diff = eso_value - bs_value
-pct_diff = diff / bs_value * 100
+pct_diff = diff / bs_value * 100 if bs_value > 0.005 else None
 
 # ========== RESULTS DISPLAY ==========
 st.subheader("📊 Valuation Results")
@@ -67,7 +67,7 @@ with col2:
     st.caption("With vesting, early exercise and exits")
 
 with col3:
-    st.metric("Difference", f"{'-' if diff < 0 else ''}${abs(diff):.2f}", delta=f"{pct_diff:.1f}%")
+    st.metric("Difference", f"{'-' if diff < 0 else ''}${abs(diff):.2f}", delta=f"{pct_diff:.1f}%" if pct_diff is not None else None)
     st.caption("Effect of the employee features")
 
 # ========== WHERE THE DIFFERENCE COMES FROM ==========
@@ -81,7 +81,7 @@ st.dataframe(pd.DataFrame({
     ],
     "Change": ["", f"{no_exit_value - bs_value:+.2f}", f"{eso_value - no_exit_value:+.2f}"],
     "Value ($)": [f"{bs_value:.2f}", f"{no_exit_value:.2f}", f"{eso_value:.2f}"],
-}), use_container_width=True, hide_index=True)
+}), width="stretch", hide_index=True)
 
 st.markdown(f"""
 - After vesting, the model exercises once the stock reaches **\\${K * multiple:,.2f}**
@@ -126,7 +126,7 @@ fig.add_trace(go.Scatter(x=values * scale, y=[eso_value_with(**{key: v}) for v i
 fig.add_vline(x=current * scale, line_dash="dash", line_color="gray", annotation_text="Current")
 fig.update_layout(title=f"ESO Value vs {sensitivity_type}", xaxis_title=axis_title,
                   yaxis_title="Option Value ($)", hovermode="x unified")
-st.plotly_chart(fig, use_container_width=True)
+st.plotly_chart(fig, width="stretch")
 st.caption(note)
 
 # ========== WHAT-IF ==========
@@ -145,8 +145,8 @@ rows = []
 for label, change in scenarios:
     new_value = eso_value_with(**change)
     rows.append({"Change": label, "ESO Value": f"${new_value:.2f}",
-                 "Effect": f"{(new_value / eso_value - 1) * 100:+.1f}%"})
-st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+                 "Effect": f"{(new_value / eso_value - 1) * 100:+.1f}%" if eso_value > 0.005 else "n/a"})
+st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
 
 # ========== METHOD ==========
 with st.expander("📚 How the Model Works", expanded=False):

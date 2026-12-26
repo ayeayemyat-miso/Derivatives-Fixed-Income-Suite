@@ -4,9 +4,10 @@ import os
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
-from scipy.stats import norm
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from utils.black_model import black_1976_call, black_1976_greeks, black_1976_put
 
 st.set_page_config(page_title="Black (1976) Model", layout="wide")
 
@@ -81,28 +82,11 @@ if method == "Method 1: Input Bond Price (B) and Coupons (I)":
     F = spot_price * np.exp(r * T)
     
     # Show calculated futures price
-    st.info(f"**Calculated Futures Price:** ${F:.3f} = (${B} - ${I}) × e^({r:.2f} × {T})")
+    st.info(f"**Calculated Futures Price:** \\${F:.3f} = (\\${B:.2f} - \\${I:.2f}) × e^({r:.3f} × {T})")
 
 else:
     st.subheader("Futures Input")
     F = st.number_input("Futures Price (F)", 80.0, 200.0, 120.90, 1.0, help="Current futures price")
-
-# ========== BLACK (1976) FUNCTIONS ==========
-def black_1976_call(F, K, T, r, sigma):
-    """Black (1976) Call Option Price"""
-    if T <= 0:
-        return max(0, F - K)
-    d1 = (np.log(F / K) + (0.5 * sigma ** 2) * T) / (sigma * np.sqrt(T))
-    d2 = d1 - sigma * np.sqrt(T)
-    return np.exp(-r * T) * (F * norm.cdf(d1) - K * norm.cdf(d2))
-
-def black_1976_put(F, K, T, r, sigma):
-    """Black (1976) Put Option Price"""
-    if T <= 0:
-        return max(0, K - F)
-    d1 = (np.log(F / K) + (0.5 * sigma ** 2) * T) / (sigma * np.sqrt(T))
-    d2 = d1 - sigma * np.sqrt(T)
-    return np.exp(-r * T) * (K * norm.cdf(-d2) - F * norm.cdf(-d1))
 
 # Calculate option prices
 call_price = black_1976_call(F, K, T, r, sigma)
@@ -133,7 +117,10 @@ with col_r3:
         intrinsic = max(0, K - F)
         time_value = put_price - intrinsic
     st.metric("Intrinsic Value", f"${intrinsic:.3f}")
-    st.metric("Time Value", f"${time_value:.3f}", delta="Option premium" if time_value > 0 else None)
+    st.metric("Time Value", f"${time_value:.3f}")
+    if time_value < 0:
+        st.caption("Negative because a European option cannot be exercised today, "
+                   "so its payoff is discounted.")
 
 # ========== COMPLETE RESULTS TABLE ==========
 st.subheader("📋 Complete Results")
@@ -148,7 +135,7 @@ results_df = pd.DataFrame({
         'In the Money' if K > F else 'Out of Money' if K < F else 'At the Money'
     ]
 })
-st.dataframe(results_df, use_container_width=True, hide_index=True)
+st.dataframe(results_df, width="stretch", hide_index=True)
 
 # ========== SENSITIVITY ANALYSIS ==========
 st.subheader("📈 Sensitivity Analysis")
@@ -177,7 +164,7 @@ if analysis_type == "Futures Price (F)":
         yaxis_title='Option Price ($)',
         hovermode='x unified'
     )
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width="stretch")
     st.caption("📈 As futures price increases, calls gain value, puts lose value.")
 
 elif analysis_type == "Volatility (σ)":
@@ -195,46 +182,32 @@ elif analysis_type == "Volatility (σ)":
         yaxis_title='Option Price ($)',
         hovermode='x unified'
     )
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width="stretch")
     st.caption("📈 Higher volatility increases both call and put option prices (positive vega).")
 
 else:
-    T_range = np.linspace(0.1, 3.0, 50)
-    call_prices = [black_1976_call(F, K, T, r, sigma) for t in T_range]
-    put_prices = [black_1976_put(F, K, T, r, sigma) for t in T_range]
+    T_range = np.linspace(0.05, max(3.0, T), 60)
+    call_prices = [black_1976_call(F, K, t, r, sigma) for t in T_range]
+    put_prices = [black_1976_put(F, K, t, r, sigma) for t in T_range]
     
     fig = go.Figure()
     fig.add_trace(go.Scatter(x=T_range, y=call_prices, name="Call", mode="lines", line=dict(color='green', width=2)))
     fig.add_trace(go.Scatter(x=T_range, y=put_prices, name="Put", mode="lines", line=dict(color='red', width=2)))
-    fig.add_vline(x=T, line_dash="dash", line_color="gray", annotation_text=f"Current T = {T} year")
+    fig.add_vline(x=T, line_dash="dash", line_color="gray", annotation_text=f"Current T = {T:.1f} years")
     fig.update_layout(
         title='Option Price vs Time to Expiry',
         xaxis_title='Time to Expiry (years)',
         yaxis_title='Option Price ($)',
         hovermode='x unified'
     )
-    st.plotly_chart(fig, use_container_width=True)
-    st.caption("📈 Options lose value as time passes (time decay / theta).")
+    st.plotly_chart(fig, width="stretch")
+    st.caption("📈 More time usually makes an option worth more. For options deep in the money, discounting "
+               "can outweigh this, because the payoff is received later.")
 
 # ========== OPTION GREEKS ==========
+delta_call, delta_put, vega = black_1976_greeks(F, K, T, r, sigma)
+
 with st.expander("📚 Option Greeks (Risk Measures)", expanded=False):
-    
-    def calculate_d1(F, K, T, r, sigma):
-        if T <= 0:
-            return 0
-        return (np.log(F / K) + (0.5 * sigma ** 2) * T) / (sigma * np.sqrt(T))
-    
-    def calculate_vega(F, K, T, r, sigma):
-        if T <= 0:
-            return 0
-        d1 = calculate_d1(F, K, T, r, sigma)
-        return F * norm.pdf(d1) * np.sqrt(T) * np.exp(-r * T)
-    
-    d1 = calculate_d1(F, K, T, r, sigma)
-    delta_call = norm.cdf(d1)
-    delta_put = norm.cdf(d1) - 1
-    vega = calculate_vega(F, K, T, r, sigma)
-    
     st.markdown("### Greeks for Current Position")
     
     greeks_df = pd.DataFrame({
@@ -242,45 +215,58 @@ with st.expander("📚 Option Greeks (Risk Measures)", expanded=False):
         'Call Option': [f"{delta_call:.4f}", f"${vega:.4f}"],
         'Put Option': [f"{delta_put:.4f}", f"${vega:.4f}"],
         'Interpretation': [
-            f"Change per $1 change in futures price",
-            f"Change per 1% change in volatility"
+            "Change per $1 change in futures price",
+            "Change per 1 percentage point change in volatility"
         ]
     })
-    st.dataframe(greeks_df, use_container_width=True, hide_index=True)
+    st.dataframe(greeks_df, width="stretch", hide_index=True)
     
     st.markdown(f"""
     **Current Values:**
-    - **Call Delta = {delta_call:.2f}** → For every $1 increase in futures, the call gains ${delta_call:.2f}
-    - **Put Delta = {delta_put:.2f}** → For every $1 increase in futures, the put loses ${abs(delta_put):.2f}
-    - **Vega = ${vega:.2f}** → For every 1% increase in volatility, the option gains ${vega:.2f}
+    - **Call Delta = {delta_call:.2f}** → If futures rise by \\$1, the call gains about \\${delta_call:.2f}
+    - **Put Delta = {delta_put:.2f}** → If futures rise by \\$1, the put loses about \\${abs(delta_put):.2f}
+    - **Vega = \\${vega:.2f}** → If volatility rises from {sigma:.0%} to {sigma + 0.01:.0%}, the option gains about \\${vega:.2f}
     """)
 
 # ========== HEDGING EXPLANATION ==========
 with st.expander("🏛️ Hedging with Bond Futures Options", expanded=False):
-    st.markdown(f"""
+    st.markdown("""
     ### Using Put Options to Hedge Bond Portfolios
     
     **The Strategy:** Buy put options on bond futures to protect against rising interest rates.
     
-    **How it works:**
     - When interest rates rise → bond prices fall → futures price falls
     - Put options gain value when futures price falls
     - Gains offset bond portfolio losses
     
-    **Current Put Option:**
-    - Price: ${put_price:.3f}
-    - Delta: {delta_put:.2f}
-    - Strike: ${K}
-    
-    **Example Hedge:**
-    - Portfolio value: $10,000,000
-    - Duration: 5 years
-    - Expected rate increase: 1%
-    - Expected loss: $500,000
-    - Puts needed: Approximately 1,650 contracts
-    
-    **Reference:** Black, F. (1976). "The Pricing of Commodity Contracts"
+    **Example: how many puts?** Change the inputs below.
     """)
+    
+    col_h1, col_h2 = st.columns(2)
+    with col_h1:
+        portfolio_value = st.number_input("Bond Portfolio Value ($)", 100_000, 1_000_000_000, 10_000_000, 100_000)
+        portfolio_duration = st.number_input("Portfolio Modified Duration", 0.5, 30.0, 5.0, 0.5)
+    with col_h2:
+        contract_face = st.number_input("Futures Contract Face Value ($)", 1_000, 1_000_000, 100_000, 1_000)
+        futures_duration = st.number_input("Futures Modified Duration", 0.5, 30.0, 7.0, 0.5)
+    
+    # Loss and hedge gain for a very small rise in rates (one basis point)
+    portfolio_loss = portfolio_value * portfolio_duration * 0.0001
+    futures_fall = F / 100 * contract_face * futures_duration * 0.0001
+    put_gain = abs(delta_put) * futures_fall
+    
+    if put_gain < 0.01:
+        st.warning("This put is so far out of the money that it gives almost no protection against small moves.")
+    else:
+        contracts = portfolio_loss / put_gain
+        st.markdown(f"""
+        - If rates rise by 0.01%, the portfolio loses about \\${portfolio_loss:,.0f}
+        - One futures contract falls by about \\${futures_fall:,.2f}, and one put gains about \\${put_gain:,.2f}
+        - **Puts needed: about {contracts:,.0f}**, costing \\${contracts * put_price / 100 * contract_face:,.0f}
+        
+        This matches small moves only. Delta changes as rates move, so the hedge must be adjusted, and it assumes that
+        the portfolio and the futures react to the same change in rates. Prices are per \\$100 of face value.
+        """)
 
 # ========== INTERPRETATION ==========
 with st.expander("💡 How to Interpret Results", expanded=False):
@@ -305,10 +291,10 @@ with st.expander("💡 How to Interpret Results", expanded=False):
     
     | Term | Meaning |
     |------|---------|
-    | **In the Money** | Option has intrinsic value (exercise would be profitable) |
+    | **In the Money** | Option has intrinsic value at the current futures price |
     | **Out of Money** | Option has no intrinsic value (only time value) |
-    | **Time Value** | Premium for potential future movement |
-    | **Intrinsic Value** | Immediate profit if exercised now |
+    | **Time Value** | Option price minus intrinsic value. Usually positive, but can be negative for European options deep in the money |
+    | **Intrinsic Value** | Futures price minus strike for a call (strike minus futures price for a put), or zero |
     """)
 
 # ========== FOOTER ==========
@@ -316,5 +302,5 @@ st.markdown("---")
 st.caption("""
 **Reference:** Black, F. (1976). "The Pricing of Commodity Contracts," Journal of Financial Economics
 
-**Part of Derivatives & Fixed Income Suite | Masters of Finance TU318**
+Educational tool. Part of the Derivatives & Fixed Income Suite.
 """)

@@ -52,7 +52,7 @@ st.caption(f"💡 {frequency_option} = {freq_per_year} payments per year")
 with st.expander("⚙️ Advanced Options"):
     col_a1, col_a2 = st.columns(2)
     with col_a1:
-        extra_payment = st.number_input("Extra Monthly Payment ($)", 0, 5000, 0, 50)
+        extra_payment = st.number_input("Extra Payment per Period ($)", 0, 5000, 0, 50)
         st.caption("Applied to principal each payment")
     with col_a2:
         show_years = st.slider("Show amortization for first (years)", 1, 10, 5)
@@ -187,7 +187,7 @@ fig.update_layout(title=f'Payment Breakdown (First {show_years} years)',
                   xaxis_title='Year',
                   yaxis_title='Amount ($)',
                   barmode='stack')
-st.plotly_chart(fig, use_container_width=True)
+st.plotly_chart(fig, width="stretch")
 
 # Loan balance over time
 st.subheader("📉 Loan Balance Over Time")
@@ -197,7 +197,7 @@ balance_over_time = schedule[['Payment #', 'Year', 'Balance']].copy()
 balance_over_time = balance_over_time[balance_over_time['Payment #'] % max(1, freq_per_year // 12) == 0]
 
 fig2 = go.Figure()
-fig2.add_trace(go.Scatter(x=balance_over_time['Year'], y=balance_over_time['Balance'], 
+fig2.add_trace(go.Scatter(x=balance_over_time['Payment #'] / freq_per_year, y=balance_over_time['Balance'], 
                           mode='lines', name='Remaining Balance', 
                           line=dict(color='blue', width=2)))
 fig2.add_hline(y=principal/2, line_dash="dash", line_color="green", 
@@ -205,7 +205,7 @@ fig2.add_hline(y=principal/2, line_dash="dash", line_color="green",
 fig2.update_layout(title='Loan Balance Amortization',
                    xaxis_title='Year',
                    yaxis_title='Balance ($)')
-st.plotly_chart(fig2, use_container_width=True)
+st.plotly_chart(fig2, width="stretch")
 
 # Amortization schedule (first X periods)
 st.subheader(f"📅 Amortization Schedule (First {min(12, len(schedule))} {frequency_option.lower()})")
@@ -218,7 +218,7 @@ display_schedule = schedule[display_cols].head(12).copy()
 for col in ['Payment', 'Interest', 'Principal', 'Balance']:
     display_schedule[col] = display_schedule[col].apply(lambda x: f"${x:,.2f}")
 
-st.dataframe(display_schedule, use_container_width=True)
+st.dataframe(display_schedule, width="stretch")
 
 if len(schedule) > 12:
     st.caption(f"Showing first 12 of {len(schedule)} total payments")
@@ -257,7 +257,7 @@ if st.checkbox("Compare different payment frequencies"):
             '# of Payments': periods
         })
     
-    st.dataframe(pd.DataFrame(freq_comparison), use_container_width=True)
+    st.dataframe(pd.DataFrame(freq_comparison), width="stretch")
     
     st.info("""
     **Key Insight:** At the same yearly rate, paying more often lowers total interest a little, because

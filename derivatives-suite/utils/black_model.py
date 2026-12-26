@@ -34,6 +34,16 @@ def black_1976_put(F, K, T, r, sigma):
     
     return put_price
 
+def black_1976_greeks(F, K, T, r, sigma):
+    """
+    Call delta, put delta and vega. Deltas are per $1 change in the futures price.
+    Vega is per 1 percentage point of volatility and is the same for both options.
+    """
+    d1 = (np.log(F / K) + (0.5 * sigma ** 2) * T) / (sigma * np.sqrt(T))
+    discount = np.exp(-r * T)
+    vega = discount * F * norm.pdf(d1) * np.sqrt(T) / 100
+    return discount * norm.cdf(d1), discount * (norm.cdf(d1) - 1), vega
+
 def futures_price_implied_volatility(call_price, F, K, T, r, tol=1e-6):
     """Find implied volatility using bisection"""
     low, high = 0.001, 2.0

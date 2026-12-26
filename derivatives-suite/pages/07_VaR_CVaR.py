@@ -27,14 +27,14 @@ with st.expander("📖 What is VaR and CVaR? Click to learn", expanded=False):
     
     **Value at Risk (VaR):** The maximum loss you expect over a given time period at a certain confidence level.
     
-    **Example:** "10-day 99% VaR = $10,000" means:
-    - There is a **99% confidence** that you won't lose more than $10,000
-    - Or: Only **1% chance** (1 in 100) of losing MORE than $10,000
+    **Example:** "10-day 99% VaR = \\$10,000" means:
+    - There is a **99% confidence** that you won't lose more than \\$10,000
+    - Or: Only **1% chance** (1 in 100) of losing MORE than \\$10,000
     
     **Conditional VaR (CVaR):** The average loss IF losses exceed the VaR threshold.
     
-    **Example:** If VaR = $10,000 and CVaR = $15,000:
-    - When you DO lose money, the average loss is $15,000
+    **Example:** If VaR = \\$10,000 and CVaR = \\$15,000:
+    - When the loss is larger than the VaR, the average loss is \\$15,000
     - CVaR captures "tail risk" that VaR misses
     
     ### Real-World Example:
@@ -42,13 +42,13 @@ with st.expander("📖 What is VaR and CVaR? Click to learn", expanded=False):
     | Confidence Level | Meaning | Business Use |
     |-----------------|---------|--------------|
     | 95% | Standard risk management | Daily trading limits |
-    | 99% | Regulatory capital (Basel) | Bank capital requirements |
+    | 99% | Basel 2.5 capital rules and backtesting | Bank capital requirements |
     | 99.9% | Extreme stress scenarios | "Black swan" planning |
     
     ### Why CVaR is Better for Regulators:
     - VaR tells you the threshold (lose at least X)
     - CVaR tells you the expected loss beyond that threshold
-    - Basel III.5 now requires CVaR (Expected Shortfall)
+    - The Basel market risk standard (2019) uses CVaR, called Expected Shortfall, at 97.5%
     """)
 
 # ========== INPUT SECTION ==========
@@ -166,7 +166,7 @@ col1, col2, col3, col4 = st.columns(4)
 
 with col1:
     st.metric("Historical VaR", f"{historical_var*100:.2f}%")
-    st.caption(f"= ${var_dollar:,.0f} on $1M")
+    st.caption(f"= \\${var_dollar:,.0f} on \\$1M")
 
 with col2:
     st.metric("Normal VaR", f"{normal_var*100:.2f}%")
@@ -174,7 +174,7 @@ with col2:
 
 with col3:
     st.metric("Conditional VaR (CVaR)", f"{cvar*100:.2f}%")
-    st.caption(f"= ${cvar_dollar:,.0f} on $1M")
+    st.caption(f"= \\${cvar_dollar:,.0f} on \\$1M")
 
 with col4:
     st.metric("Confidence Level", f"{confidence*100:.0f}%")
@@ -190,9 +190,9 @@ st.info(f"""
 - **CVaR = {abs(cvar)*100:.2f}%**  
   → When losses exceed {abs(historical_var)*100:.2f}%, the AVERAGE loss is {abs(cvar)*100:.2f}%
 
-- **On a $1,000,000 portfolio:**  
-  → Loss not expected to be exceeded ({confidence*100:.0f}% confidence): **${var_dollar:,.0f}**  
-  → Average loss in extreme scenarios: **${cvar_dollar:,.0f}**
+- **On a \\$1,000,000 portfolio:**  
+  → Loss not expected to be exceeded ({confidence*100:.0f}% confidence): **\\${var_dollar:,.0f}**  
+  → Average loss in extreme scenarios: **\\${cvar_dollar:,.0f}**
 """)
 
 # ========== DISTRIBUTION CHART ==========
@@ -248,7 +248,7 @@ fig.update_layout(
     barmode='overlay',
     height=500
 )
-st.plotly_chart(fig, use_container_width=True)
+st.plotly_chart(fig, width="stretch")
 
 # ========== CORRELATION MATRIX ==========
 st.subheader("📊 Stock Return Correlation Matrix")
@@ -275,12 +275,19 @@ fig_corr.update_layout(
     title=f'Correlation Matrix (Based on {period_label} data: {start_date} to {end_date})',
     height=500
 )
-st.plotly_chart(fig_corr, use_container_width=True)
+st.plotly_chart(fig_corr, width="stretch")
 
 # Add correlation interpretation
-avg_correlation = corr_matrix.values[np.triu_indices_from(corr_matrix.values, k=1)].mean()
-st.caption(f"📈 Average correlation between stocks: {avg_correlation:.3f}")
-if avg_correlation > 0.7:
+if len(corr_matrix) < 2:
+    st.info("Select at least 2 stocks to measure correlation and diversification.")
+    avg_correlation = None
+else:
+    avg_correlation = corr_matrix.values[np.triu_indices_from(corr_matrix.values, k=1)].mean()
+if avg_correlation is not None:
+    st.caption(f"📈 Average correlation between stocks: {avg_correlation:.3f}")
+if avg_correlation is None:
+    pass
+elif avg_correlation > 0.7:
     st.warning("⚠️ High average correlation means limited diversification benefit!")
 elif avg_correlation > 0.4:
     st.info("📊 Moderate correlation - some diversification benefit")
@@ -307,11 +314,11 @@ for ticker in tickers:
         'CVaR (%)': f"{stock_cvar * 100:.2f}%",
         'Volatility (%)': f"{stock_vol:.1f}%",
         'Annual Return (%)': f"{stock_return:.1f}%",
-        'Sharpe Ratio': f"{stock_sharpe:.2f}"
+        'Return / Volatility': f"{stock_sharpe:.2f}"
     })
 
 stock_df = pd.DataFrame(stock_metrics)
-st.dataframe(stock_df, use_container_width=True)
+st.dataframe(stock_df, width="stretch")
 
 # ========== DIVERSIFICATION BENEFIT ==========
 st.subheader("📊 Diversification Benefit")

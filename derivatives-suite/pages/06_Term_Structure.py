@@ -93,16 +93,16 @@ if method == "📈 Method 1: Official US Treasury Yields":
         yaxis_title='Yield (%)',
         hovermode='x unified'
     )
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width="stretch")
     
     # Curve shape interpretation
     short_term = plot_data[plot_data['Maturity (Years)'] <= 2]['Yield (%)'].mean()
     long_term = plot_data[plot_data['Maturity (Years)'] >= 10]['Yield (%)'].mean()
     
-    if long_term > short_term:
+    if long_term > short_term + 0.1:
         curve_shape = "📈 Normal (Upward Sloping)"
-        interpretation = "Markets expect economic growth and higher future inflation."
-    elif long_term < short_term:
+        interpretation = "Often seen when markets expect growth or higher inflation."
+    elif long_term < short_term - 0.1:
         curve_shape = "📉 Inverted (Downward Sloping)"
         interpretation = "⚠️ Potential recession signal. Markets expect rate cuts."
     else:
@@ -130,7 +130,7 @@ elif method == "📝 Method 2: Enter Your Own Bond Data":
     
     edited_bonds = st.data_editor(
         default_bonds,
-        use_container_width=True,
+        width="stretch",
         num_rows="dynamic",
         column_config={
             "Maturity (years)": st.column_config.NumberColumn("Maturity (years)", min_value=0.1, max_value=50.0),
@@ -179,39 +179,47 @@ elif method == "📝 Method 2: Enter Your Own Bond Data":
         xaxis_title='Maturity (Years)',
         yaxis_title='Zero Rate (%)'
     )
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width="stretch")
     
-    st.dataframe(zero_curve, use_container_width=True)
+    st.dataframe(zero_curve, width="stretch")
 
 # ========== METHOD 3: NELSON-SIEGEL ==========
 else:
     st.markdown("### Nelson-Siegel Model - Smooth Yield Curve")
-    st.caption("The Nelson-Siegel model fits a smooth mathematical curve to yield curve data")
-    
-    col_n1, col_n2 = st.columns(2)
-    
-    with col_n1:
-        st.markdown("**Model Parameters (adjust to see effect):**")
-        beta0 = st.slider("β₀ (Long-term level)", 2.0, 8.0, 4.5, 0.1)
-        beta1 = st.slider("β₁ (Short-term slope)", -4.0, 0.0, -1.5, 0.1)
-        beta2 = st.slider("β₂ (Curvature)", -2.0, 4.0, 1.0, 0.1)
-        tau = st.slider("τ (Decay factor)", 0.5, 5.0, 2.0, 0.1)
-    
-    with col_n2:
-        st.markdown("**Curve Shape Interpretation:**")
-        short_rate = beta0 + beta1
-        long_rate = beta0
-        st.info(f"""
-        - **Long-term rate:** {beta0:.2f}%
-        - **Short-term rate:** {short_rate:.2f}%
-        - **Curve shape:** {'Normal' if short_rate < long_rate else 'Inverted' if short_rate > long_rate else 'Flat'}
-        """)
+    st.caption("The Nelson-Siegel model describes a yield curve with four numbers. Move the sliders to see what each one does. This page does not fit the model to market data.")
     
     def nelson_siegel(beta0, beta1, beta2, tau, maturity):
         lambd = maturity / tau
         factor1 = (1 - np.exp(-lambd)) / lambd if lambd > 0 else 1
         factor2 = ((1 - np.exp(-lambd)) / lambd) - np.exp(-lambd) if lambd > 0 else 0
         return beta0 + beta1 * factor1 + beta2 * factor2
+    
+    col_n1, col_n2 = st.columns(2)
+    
+    with col_n1:
+        st.markdown("**Model Parameters (adjust to see effect):**")
+        beta0 = st.slider("β₀ (Long-term level)", 2.0, 8.0, 4.5, 0.1)
+        beta1 = st.slider("β₁ (Short-term slope)", -4.0, 4.0, -1.5, 0.1)
+        beta2 = st.slider("β₂ (Curvature)", -2.0, 4.0, 1.0, 0.1)
+        tau = st.slider("τ (Decay factor)", 0.5, 5.0, 2.0, 0.1)
+    
+    with col_n2:
+        st.markdown("**Curve Shape Interpretation:**")
+        curve = [nelson_siegel(beta0, beta1, beta2, tau, m) for m in np.linspace(0.1, 30, 300)]
+        short_rate, long_rate = curve[0], curve[-1]
+        if max(curve) > max(short_rate, long_rate) + 0.1:
+            shape = "Humped (highest in the middle)"
+        elif min(curve) < min(short_rate, long_rate) - 0.1:
+            shape = "U-shaped (lowest in the middle)"
+        elif abs(long_rate - short_rate) <= 0.1:
+            shape = "Flat"
+        else:
+            shape = "Normal" if long_rate > short_rate else "Inverted"
+        st.info(f"""
+        - **30-year rate:** {long_rate:.2f}%
+        - **Shortest rate (0.1 years):** {short_rate:.2f}%
+        - **Curve shape:** {shape}
+        """)
     
     maturities = np.linspace(0.1, 30, 100)
     yields = [nelson_siegel(beta0, beta1, beta2, tau, m) for m in maturities]
@@ -229,7 +237,7 @@ else:
         xaxis_title='Maturity (Years)',
         yaxis_title='Yield (%)'
     )
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width="stretch")
     
     # Sample yields
     st.subheader("📊 Sample Yields")
@@ -240,7 +248,7 @@ else:
         'Maturity': ['3mo', '1yr', '2yr', '3yr', '5yr', '7yr', '10yr', '20yr', '30yr'],
         'Yield (%)': [f"{y:.2f}%" for y in sample_yields]
     })
-    st.dataframe(sample_df, use_container_width=True)
+    st.dataframe(sample_df, width="stretch")
 
 # ========== INTERPRETATION SECTION ==========
 with st.expander("📖 Understanding the Yield Curve", expanded=False):

@@ -32,7 +32,7 @@ with st.sidebar:
     - Salary plans, dividends, pensions
     """)
 
-# Annuity functions (from your Colab)
+# Annuity functions
 def pv_ordinary_annuity(payment, rate, periods):
     """Present Value of an Ordinary Annuity (payments at end of period)"""
     if rate == 0:
@@ -46,7 +46,7 @@ def pv_annuity_due(payment, rate, periods):
 
 def pv_growing_annuity(payment, rate, growth, periods):
     """Present Value of a Growing Annuity"""
-    if rate == growth:
+    if abs(rate - growth) < 1e-9:
         return payment * periods / (1 + rate)
     return payment * (1 - ((1 + growth) / (1 + rate)) ** periods) / (rate - growth)
 
@@ -101,7 +101,7 @@ fig.update_layout(
     yaxis_title='Present Value ($)',
     height=500
 )
-st.plotly_chart(fig, use_container_width=True)
+st.plotly_chart(fig, width="stretch")
 
 # Sensitivity Analysis
 st.subheader("📈 Sensitivity Analysis")
@@ -127,7 +127,7 @@ if analysis_type == "Discount Rate":
         xaxis_title='Discount Rate (%)',
         yaxis_title='Present Value ($)'
     )
-    st.plotly_chart(fig2, use_container_width=True)
+    st.plotly_chart(fig2, width="stretch")
 
 elif analysis_type == "Number of Periods":
     period_range = range(1, 31)
@@ -144,25 +144,22 @@ elif analysis_type == "Number of Periods":
         xaxis_title='Number of Periods',
         yaxis_title='Present Value ($)'
     )
-    st.plotly_chart(fig3, use_container_width=True)
+    st.plotly_chart(fig3, width="stretch")
 
 else:  # Growth Rate
-    if growth > 0:
-        growth_rates = np.linspace(0, rate * 0.9, 20)  # Keep below discount rate
-        growing_vals = [pv_growing_annuity(payment, rate, g, periods) for g in growth_rates]
-        
-        fig4 = go.Figure()
-        fig4.add_trace(go.Scatter(x=growth_rates*100, y=growing_vals, name="Growing Annuity", mode="lines+markers"))
-        fig4.add_hline(y=pv_ordinary, line_dash="dash", line_color="red", 
-                      annotation_text="Ordinary Annuity (0% growth)")
-        fig4.update_layout(
-            title='Present Value of Growing Annuity vs Growth Rate',
-            xaxis_title='Growth Rate (%)',
-            yaxis_title='Present Value ($)'
-        )
-        st.plotly_chart(fig4, use_container_width=True)
-    else:
-        st.info("Increase the growth rate to see sensitivity analysis")
+    growth_rates = np.linspace(0, 0.10, 21)
+    growing_vals = [pv_growing_annuity(payment, rate, g, periods) for g in growth_rates]
+    
+    fig4 = go.Figure()
+    fig4.add_trace(go.Scatter(x=growth_rates*100, y=growing_vals, name="Growing Annuity", mode="lines+markers"))
+    fig4.add_hline(y=pv_ordinary, line_dash="dash", line_color="red", 
+                  annotation_text="Ordinary Annuity (0% growth)")
+    fig4.update_layout(
+        title='Present Value of Growing Annuity vs Growth Rate',
+        xaxis_title='Growth Rate (%)',
+        yaxis_title='Present Value ($)'
+    )
+    st.plotly_chart(fig4, width="stretch")
 
 # Cash flow visualization
 st.subheader("💵 Cash Flow Timeline Comparison")
@@ -178,15 +175,15 @@ growing_cf = [payment * (1 + growth) ** (i-1) for i in range(1, n_show + 1)]
 
 fig5 = go.Figure()
 fig5.add_trace(go.Bar(x=periods_list, y=ordinary_cf, name="Ordinary Annuity", marker_color='blue'))
-fig5.add_trace(go.Bar(x=periods_list, y=due_cf, name="Annuity Due", marker_color='orange'))
+fig5.add_trace(go.Bar(x=[p - 1 for p in periods_list], y=due_cf, name="Annuity Due", marker_color='orange'))
 fig5.add_trace(go.Bar(x=periods_list, y=growing_cf, name="Growing Annuity", marker_color='green'))
 fig5.update_layout(
-    title=f'Cash Flow Comparison (First {n_show} Periods)',
-    xaxis_title='Period',
+    title=f'Cash Flow Comparison (First {n_show} Payments)',
+    xaxis_title='Time (0 = today, 1 = end of period 1)',
     yaxis_title='Cash Flow ($)',
     barmode='group'
 )
-st.plotly_chart(fig5, use_container_width=True)
+st.plotly_chart(fig5, width="stretch")
 
 # Mathematical explanation
 with st.expander("📚 Mathematical Formulas & Explanation"):
@@ -196,7 +193,7 @@ with st.expander("📚 Mathematical Formulas & Explanation"):
     **Formula:** 
     $$PV = P \\times \\frac{{1 - (1 + r)^{{-n}}}}{{r}}$$
     
-    **Your calculation:** ${payment:,.0f} × (1 - (1 + {rate*100:.1f}%)⁻{periods}) / {rate*100:.1f}% = **${pv_ordinary:,.2f}**
+    **Your calculation:** \\${payment:,.0f} × (1 - (1 + {rate*100:.1f}%)⁻{periods}) / {rate*100:.1f}% = **\\${pv_ordinary:,.2f}**
     
     **Real-World Use:** Car loans, mortgages, corporate bonds
     
@@ -207,7 +204,7 @@ with st.expander("📚 Mathematical Formulas & Explanation"):
     **Formula:**
     $$PV = P \\times \\frac{{1 - (1 + r)^{{-n}}}}{{r}} \\times (1 + r)$$
     
-    **Your calculation:** ${pv_ordinary:,.2f} × (1 + {rate*100:.1f}%) = **${pv_due:,.2f}**
+    **Your calculation:** \\${pv_ordinary:,.2f} × (1 + {rate*100:.1f}%) = **\\${pv_due:,.2f}**
     
     **Real-World Use:** Lease agreements, rental payments, insurance premiums
     
@@ -218,7 +215,7 @@ with st.expander("📚 Mathematical Formulas & Explanation"):
     **Formula:**
     $$PV = P \\times \\frac{{1 - \\left(\\frac{{1 + g}}{{1 + r}}\\right)^n}}{{r - g}}$$
     
-    **Your calculation:** ${payment:,.0f} × (1 - ((1+{growth*100:.1f}%)/(1+{rate*100:.1f}%))^{periods}) / ({rate*100:.1f}% - {growth*100:.1f}%) = **${pv_growing:,.2f}**
+    **Your calculation:** \\${payment:,.0f} × (1 - ((1+{growth*100:.1f}%)/(1+{rate*100:.1f}%))^{periods}) / ({rate*100:.1f}% - {growth*100:.1f}%) = **\\${pv_growing:,.2f}**
     
     **Real-World Use:** Salary plans, dividend-paying stocks, pension plans with inflation adjustments
     
@@ -226,21 +223,17 @@ with st.expander("📚 Mathematical Formulas & Explanation"):
     
     ### Key Insights:
     
-    - **Annuity Due** is always more valuable than Ordinary Annuity (by factor of 1 + r)
+    - **Annuity Due** is worth 1 + r times the Ordinary Annuity
     - **Growing Annuity** value increases with higher growth rates
     - When r = g, the formula simplifies to: $PV = P \\times n / (1 + r)$
     """)
 
-# Link to original assignment
-st.caption("🔗 Part of Question 5 | User-defined function for Present Value Annuity | Original Colab notebook available")
-
-# Interactive quiz/insight
 st.subheader("💡 Financial Insight")
 
 if pv_due > pv_ordinary:
-    st.success(f"💡 **Annuity Due is worth ${pv_due - pv_ordinary:,.2f} more than Ordinary Annuity** because payments are received earlier, allowing more time for compounding.")
+    st.success(f"💡 **Annuity Due is worth ${pv_due - pv_ordinary:,.2f} more than Ordinary Annuity** because each payment is received one period earlier.")
 else:
-    st.info("Annuity Due = Ordinary Annuity × (1 + r)")
+    st.info("At a 0% discount rate, the timing of payments does not change the present value.")
 
 if growth > 0 and pv_growing > pv_ordinary:
-    st.success(f"💡 **Growing Annuity adds ${pv_growing - pv_ordinary:,.2f} in value** due to {growth*100:.1f}% annual payment growth.")
+    st.success(f"💡 **Growing Annuity adds ${pv_growing - pv_ordinary:,.2f} in value** due to {growth*100:.1f}% payment growth per period.")

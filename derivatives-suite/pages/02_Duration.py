@@ -7,7 +7,7 @@ import plotly.graph_objects as go
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from utils.bond import price_bond, duration_macaulay, duration_modified
+from utils.bond import accrued_interest, price_bond, duration_macaulay, duration_modified
 
 st.set_page_config(page_title="Duration Analysis", layout="wide")
 
@@ -35,8 +35,13 @@ price = price_bond(face_value, coupon_rate, years, ytm, freq)
 # Display
 col_d1, col_d2, col_d3 = st.columns(3)
 col_d1.metric("Macaulay Duration", f"{mac_dur:.2f} years")
-col_d2.metric("Modified Duration", f"{mod_dur:.2f} years")
+col_d2.metric("Modified Duration", f"{mod_dur:.2f}")
 col_d3.metric("Current Price", f"${price:,.2f}")
+
+accrued = accrued_interest(face_value, coupon_rate, years, freq)
+if accrued > 0.005:
+    st.caption(f"The maturity is between coupon dates, so the first coupon comes early. The price includes "
+               f"\\${accrued:,.2f} of accrued interest.")
 
 # Interest rate risk simulation
 st.subheader("⚠️ Interest Rate Risk Simulation")
@@ -55,6 +60,9 @@ col_a1, col_a2 = st.columns(2)
 col_a1.metric("Duration-Approximated Price", f"${approx_new_price:,.2f}", delta=f"{approx_price_change:.2f}%")
 col_a2.metric("Actual New Price", f"${actual_new_price:,.2f}", delta=f"{actual_price_change:.2f}%")
 
+if new_ytm < 0:
+    st.caption(f"The shock takes the yield below zero, to {new_ytm * 100:.2f}%.")
+
 # Duration across maturities
 st.subheader("📊 Duration vs Maturity")
 maturities = np.linspace(1, 30, 30)
@@ -63,7 +71,7 @@ durations = [duration_macaulay(face_value, coupon_rate, m, ytm, freq) for m in m
 fig = go.Figure()
 fig.add_trace(go.Scatter(x=maturities, y=durations, mode='lines+markers', name='Macaulay Duration'))
 fig.update_layout(title='Duration vs Time to Maturity', xaxis_title='Years to Maturity', yaxis_title='Duration (years)')
-st.plotly_chart(fig, use_container_width=True)
+st.plotly_chart(fig, width="stretch")
 
 # Duration vs Coupon
 st.subheader("📊 Duration vs Coupon Rate")
@@ -73,13 +81,13 @@ durations_coupon = [duration_macaulay(face_value, c, years, ytm, freq) for c in 
 fig2 = go.Figure()
 fig2.add_trace(go.Scatter(x=coupons*100, y=durations_coupon, mode='lines', name='Macaulay Duration'))
 fig2.update_layout(title='Duration vs Coupon Rate', xaxis_title='Coupon Rate (%)', yaxis_title='Duration (years)')
-st.plotly_chart(fig2, use_container_width=True)
+st.plotly_chart(fig2, width="stretch")
 
 with st.expander("📚 Hopewell & Kaufman (1973) - Duration Properties"):
     st.markdown("""
     **Key Findings from Hopewell & Kaufman:**
     
-    1. Duration increases with maturity but at a decreasing rate
+    1. Duration usually increases with maturity, at a decreasing rate. For bonds far below par it can fall at very long maturities
     2. Duration decreases as coupon rate increases
     3. Duration decreases as yield to maturity increases
     4. For zero-coupon bonds, duration = time to maturity

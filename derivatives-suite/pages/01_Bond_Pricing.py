@@ -7,7 +7,7 @@ import plotly.graph_objects as go
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from utils.bond import price_bond, duration_macaulay, duration_modified
+from utils.bond import accrued_interest, price_bond, duration_macaulay, duration_modified
 
 st.set_page_config(page_title="Bond Pricing", layout="wide")
 
@@ -35,7 +35,12 @@ mod_dur = duration_modified(mac_dur, ytm, freq)
 col_r1, col_r2, col_r3 = st.columns(3)
 col_r1.metric("💰 Bond Price", f"${price:,.2f}")
 col_r2.metric("⏱️ Macaulay Duration", f"{mac_dur:.2f} years")
-col_r3.metric("⚡ Modified Duration", f"{mod_dur:.2f} years")
+col_r3.metric("⚡ Modified Duration", f"{mod_dur:.2f}")
+
+accrued = accrued_interest(face_value, coupon_rate, years, freq)
+if accrued > 0.005:
+    st.caption(f"The maturity is between coupon dates, so the first coupon comes early. The price includes "
+               f"\\${accrued:,.2f} of accrued interest.")
 
 # Sensitivity Analysis
 st.subheader("📊 Sensitivity Analysis")
@@ -48,12 +53,16 @@ if sensitivity_type == "Yield to Maturity":
     with col_y2:
         ytm_max = st.number_input("Max Yield (%)", 1.0, 20.0, 15.0, 0.5) / 100
     
+    if ytm_min >= ytm_max:
+        st.error("The minimum yield must be below the maximum yield.")
+        st.stop()
+    
     yields = np.linspace(ytm_min, ytm_max, 50)
     prices = [price_bond(face_value, coupon_rate, years, y, freq) for y in yields]
     fig = go.Figure()
     fig.add_trace(go.Scatter(x=yields*100, y=prices, mode='lines', name='Bond Price'))
     fig.update_layout(title='Price-Yield Relationship', xaxis_title='Yield (%)', yaxis_title='Price ($)')
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width="stretch")
     
 elif sensitivity_type == "Maturity":
     maturities = np.linspace(1, 30, 30)
@@ -61,7 +70,7 @@ elif sensitivity_type == "Maturity":
     fig = go.Figure()
     fig.add_trace(go.Scatter(x=maturities, y=prices, mode='lines+markers', name='Bond Price'))
     fig.update_layout(title='Price vs Maturity', xaxis_title='Years to Maturity', yaxis_title='Price ($)')
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width="stretch")
     
 else:
     coupons = np.linspace(0, 0.12, 50)
@@ -69,7 +78,7 @@ else:
     fig = go.Figure()
     fig.add_trace(go.Scatter(x=coupons*100, y=prices, mode='lines', name='Bond Price'))
     fig.update_layout(title='Price vs Coupon Rate', xaxis_title='Coupon Rate (%)', yaxis_title='Price ($)')
-    st.plotly_chart(fig, use_container_width=True)
+    st.plotly_chart(fig, width="stretch")
 
 # ========== COMPREHENSIVE INTERPRETATION SECTION ==========
 st.subheader("📖 How to Interpret Bond Price and Duration")
@@ -85,7 +94,7 @@ with st.expander("🎓 Click to understand what these numbers mean", expanded=Fa
     
     **⏱️ Macaulay Duration:**
     - Weighted average time to receive all cash flows (in years)
-    - Example: 5.2 years means you get your money back in 5.2 years on average
+    - Example: 5.2 years means the payments arrive after 5.2 years on average, weighted by present value
     
     **⚡ Modified Duration:**
     - Measures **interest rate sensitivity**
@@ -102,7 +111,7 @@ with st.expander("🎓 Click to understand what these numbers mean", expanded=Fa
     |--------|----------------|-------------------|
     | Higher Yield | Price DECREASES | Duration DECREASES |
     | Higher Coupon | Price INCREASES | Duration DECREASES |
-    | Longer Maturity | Price changes (depends on yield) | Duration INCREASES |
+    | Longer Maturity | Price changes (depends on yield) | Duration usually INCREASES |
     
     **Example Analysis:**
     - If you expect rates to RISE → buy SHORT duration bonds
@@ -111,32 +120,33 @@ with st.expander("🎓 Click to understand what these numbers mean", expanded=Fa
 
 with st.expander("🏛️ Why Duration Matters for Financial Regulators", expanded=False):
     st.markdown("""
-    ### SVB Bank Case (March 2023) - A Cautionary Tale
+    ### SVB Bank Case (March 2023)
     
     **What happened:**
-    - Silicon Valley Bank (SVB) bought long-term US Treasury bonds (duration ~10 years)
-    - Funded these bonds with short-term customer deposits (duration ~0 years)
-    - When Fed raised interest rates rapidly → bond prices crashed
+    - Silicon Valley Bank (SVB) held a large portfolio of long-dated securities, mostly agency mortgage-backed bonds
+    - Its held-to-maturity portfolio had a duration of 6.2 years at the end of 2022
+    - It was funded by deposits, most of them uninsured, which could be withdrawn at any time
+    - Rates rose quickly in 2022, bond prices fell, and the bank had removed interest rate hedges
     
-    **The Math:**
-    - Modified Duration = 10 years
-    - Interest rate increase = 5%
-    - Approximate loss = -10 × 5% = **-50%** on bond portfolio
+    **The Math (illustration):**
+    - Duration = 6.2 and a rate rise of 3 percentage points
+    - Approximate price change = -6.2 × 3% = **-18.6%**
+    - This is only a rough guide: duration works best for small changes
     
     **Result:**
-    - SVB lost billions on their bond portfolio
-    - Depositors panicked and withdrew money (bank run)
-    - Bank failed and was taken over by regulators
+    - On 8 March 2023 SVB announced a \\$1.8 billion after-tax loss on the sale of \\$21 billion of securities
+    - On 9 March customers withdrew more than \\$40 billion, and the bank was closed the next day
     
-    **Regulatory Lesson:**
-    - Banks must match **Asset Duration = Liability Duration**
-    - Regulators now require **duration gap analysis** for all banks
-    - Stress testing includes **interest rate shock scenarios**
+    **Lesson:** A bank needs to manage the gap between the duration of its assets and its liabilities, and to have enough
+    cash if depositors leave.
     
-    **Basel III Requirements:**
-    - Interest Rate Risk in the Banking Book (IRRBB)
-    - Mandatory duration gap reporting
-    - Capital add-ons for duration mismatches
+    **What the Basel standard on Interest Rate Risk in the Banking Book (2016) says:**
+    - Banks measure and publish the effect of common interest rate shock scenarios
+    - Supervisors look closely at banks whose loss in economic value is above 15% of Tier 1 capital
+    - It is part of supervisory review (Pillar 2). There is no fixed capital charge for every bank
+    
+    **Sources:** [Federal Reserve review of SVB (April 2023)](https://www.federalreserve.gov/publications/2023-April-SVB-Evolution-of-Silicon-Valley-Bank.htm),
+    [Basel Committee (2016)](https://www.bis.org/bcbs/publ/d368.htm)
     """)
 
 with st.expander("📚 Hopewell & Kaufman (1973) - Duration Properties", expanded=False):
@@ -145,7 +155,7 @@ with st.expander("📚 Hopewell & Kaufman (1973) - Duration Properties", expande
     
     | Property | Relationship |
     |----------|--------------|
-    | Duration vs Maturity | Increases but at decreasing rate |
+    | Duration vs Maturity | Usually increases, at a decreasing rate. For bonds far below par it can fall at very long maturities |
     | Duration vs Coupon | DECREASES as coupon increases |
     | Duration vs Yield | DECREASES as yield increases |
     | Zero-coupon bonds | Duration = Time to maturity |
@@ -153,12 +163,8 @@ with st.expander("📚 Hopewell & Kaufman (1973) - Duration Properties", expande
     **Why This Matters:**
     - Duration is NOT simply time to maturity
     - Higher coupon bonds are LESS sensitive to rate changes
-    - Low yield environment creates HIGH duration risk
-    
-    **Practical Implication:**
-    - In 2020-2021 (near-zero yields), bond durations were artificially high
-    - When rates rose in 2022-2023, losses were amplified
-    - Many investors underestimated this Hopewell-Kaufman insight
+    - Lower yields mean longer durations, so bonds bought when yields were near zero
+      (2020-2021) were more exposed when rates rose in 2022-2023
     """)
 
 # Duration explanation (keeping original but enhanced)
@@ -173,7 +179,7 @@ with st.expander("📚 Understanding Duration (Quick Reference)", expanded=False
     
     **Example:** If Modified Duration = 5, a 1% increase in yield → 5% price decrease
     
-    **SVB Bank Case (2023):** Asset-liability duration mismatch led to bank failure.
+    **SVB Bank Case (2023):** Losses on long-dated securities, funded by deposits that could leave quickly, played a large part in the failure.
     """)
 
 st.caption("📊 Bond pricing uses present value of future cash flows | Duration is key for risk management")
